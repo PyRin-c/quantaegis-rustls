@@ -19,10 +19,7 @@ pub enum TlsProfile {
     /// key agreement with full post-quantum authentication.
     HybridRequired,
     /// Requires approved Category 3+ post-quantum or PQ/T hybrid key exchange and post-quantum
-    /// authentication (ML-DSA), with no classical fallback and no AES-128-GCM.
-    ///
-    /// Note: Full provider assembly rejects `CertificatePolicy::PostQuantumOnly` until M3 ML-DSA
-    /// authentication lands (fail-closed; never silently falls back to classical certificates).
+    /// authentication (`ML-DSA-65` / `ML-DSA-87`), with no classical fallback and no AES-128-GCM.
     PqcStrict,
 }
 

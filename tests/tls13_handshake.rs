@@ -16,8 +16,7 @@ use quantaegis_rustls::aead::{
 use quantaegis_rustls::kx::X25519;
 use quantaegis_rustls::{
     Error, OsSecureRandom, PolicyKeyShareSelector, ResumptionPolicy, TlsPolicy, TlsProfile,
-    capabilities, client_config_with_roots, provider, provider_with_policy,
-    server_config_with_single_cert,
+    capabilities, client_config_with_roots, provider, server_config_with_single_cert,
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, IsCa, Issuer, PKCS_ECDSA_P256_SHA256,
@@ -668,25 +667,40 @@ fn hybrid_required_succeeds_on_hybrid_and_rejects_classical_only_peers() {
 }
 
 #[test]
-fn pqc_strict_fails_closed_until_m3_mldsa_lands() {
-    let pki = generate_ed25519_pki("QuantAegis Strict CA", "localhost");
+fn pqc_strict_rejects_classical_ed25519_keys_and_servers() {
+    let pki = generate_ed25519_pki("QuantAegis Strict Classical CA", "localhost");
     let strict = TlsPolicy::pqc_strict();
-    assert!(matches!(
-        provider_with_policy(&strict),
-        Err(Error::InvalidPolicy(_))
-    ));
-    assert!(matches!(
-        client_config_with_roots(&strict, pki.roots),
-        Err(Error::InvalidPolicy(_))
-    ));
-    assert!(matches!(
-        server_config_with_single_cert(&strict, pki.server_chain, pki.server_key),
-        Err(Error::InvalidPolicy(_))
-    ));
-    assert!(matches!(
-        capabilities(&strict),
-        Err(Error::InvalidPolicy(_))
-    ));
+
+    // PqcOnlyKeyProvider rejects classical Ed25519 private keys at load time.
+    assert!(
+        server_config_with_single_cert(
+            &strict,
+            pki.server_chain.clone(),
+            pki.server_key.clone_key()
+        )
+        .is_err()
+    );
+
+    // PqcStrict client MUST reject a Compatible server presenting a classical Ed25519 cert.
+    let compat_server = Arc::new(
+        server_config_with_single_cert(&TlsPolicy::compatible(), pki.server_chain, pki.server_key)
+            .expect("compat server"),
+    );
+    let strict_client = Arc::new(
+        client_config_with_roots(&strict, pki.roots).expect("strict client config succeeds"),
+    );
+    let mut client = ClientConnection::new(
+        strict_client,
+        ServerName::try_from("localhost").expect("dns"),
+    )
+    .expect("client");
+    let mut server = ServerConnection::new(compat_server).expect("server");
+    assert!(run_handshake(&mut client, &mut server).is_err());
+
+    let caps = capabilities(&strict).expect("pqc_strict caps");
+    assert_eq!(caps.profile, TlsProfile::PqcStrict);
+    assert!(!caps.classical_authentication);
+    assert_eq!(caps.resumption, ResumptionPolicy::Disabled);
 }
 
 // ---------------------------------------------------------------------------

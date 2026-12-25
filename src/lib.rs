@@ -1,10 +1,10 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Stage 1 (`experimental` / M2 standalone TLS 1.3 provider) — Pre-`1.0.0`, external
-//! > audit not completed.**
-//! > Standalone TLS 1.3 handshakes with RFC 10024 `X25519MLKEM768` and classical Ed25519 / ECDSA
-//! > authentication are implemented; ML-DSA certificate authentication (M3) and QUIC (M4) are not
-//! > yet implemented and fail closed if requested.
+//! > **Maturity: Stage 1 (`experimental` / M3 PQC auth & `PqcStrict` complete) — Pre-`1.0.0`,
+//! > external audit not completed.**
+//! > Standalone TLS 1.3 handshakes with RFC 10024 `X25519MLKEM768`, FIPS 204 ML-DSA-44/65/87
+//! > authentication (RFC 9881 PKCS#8 + WebPKI), mTLS, and `PqcStrict` are implemented; QUIC
+//! > packet/header protection (M4) is not yet implemented.
 //!
 //! # Security & Engineering Invariants
 //! - `#![forbid(unsafe_code)]` across the entire crate.
@@ -33,7 +33,8 @@ pub use policy::{
 };
 pub use provider::{
     Capabilities, PolicyKeyShareSelector, apply_policy_to_client_config,
-    apply_policy_to_server_config, capabilities, client_config_with_roots, provider,
-    provider_with_policy, server_config_with_single_cert,
+    apply_policy_to_server_config, capabilities, client_config_with_roots,
+    client_config_with_roots_and_client_auth, provider, provider_with_policy,
+    server_config_with_client_auth, server_config_with_single_cert,
 };
 pub use random::OsSecureRandom;

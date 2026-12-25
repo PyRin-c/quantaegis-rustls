@@ -26,6 +26,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
 pkcs8 = { version = "0.11", default-features = false }
 quantaegis-core = { version = "0.3.0", default-features = false, features = ["std"] }
+quantaegis-ml-dsa = { version = "0.3.0", default-features = false, features = ["std"] }
 quantaegis-ml-kem = { version = "0.3.0", default-features = false, features = ["std"] }
 rand_core = { version = "0.10", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }

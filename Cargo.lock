@@ -554,6 +554,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d4e61385cbf9135a87830fb8d32225c60459e573438329e80ef44d797d43421"
 
 [[package]]
+name = "quantaegis-ml-dsa"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f596a68a4283cc6b84b2cae66539930981d3473584857994faeee15e67c8b330"
+dependencies = [
+ "quantaegis-core",
+ "quantaegis-sha3",
+]
+
+[[package]]
 name = "quantaegis-ml-kem"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -577,6 +587,7 @@ dependencies = [
  "p384",
  "pkcs8",
  "quantaegis-core",
+ "quantaegis-ml-dsa",
  "quantaegis-ml-kem",
  "rand_core",
  "rcgen",

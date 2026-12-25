@@ -1,8 +1,67 @@
 //! Signature verification algorithms for `rustls-webpki` and TLS 1.3 `CertificateVerify`.
 //!
-//! Classical algorithms (Ed25519, ECDSA P-256 / P-384) are provided in M2.
-//! Post-quantum ML-DSA (`ML-DSA-44/65/87`) verification is scheduled for M3.
+//! Combines `QuantAegis` post-quantum ML-DSA (`ML-DSA-44/65/87`, NIST FIPS 204) with Pure-Rust
+//! classical verification (`Ed25519`, `ECDSA P-256 / P-384`), strictly filtered by [`TlsPolicy`].
 
 pub mod classical;
+pub mod mldsa;
 
-pub use classical::CLASSICAL_SUPPORTED_ALGORITHMS;
+use rustls::SignatureScheme;
+use rustls::crypto::WebPkiSupportedAlgorithms;
+
+use crate::Error;
+use crate::policy::{CertificatePolicy, TlsPolicy};
+
+pub use classical::{
+    CLASSICAL_SUPPORTED_ALGORITHMS, ECDSA_P256_SHA256, ECDSA_P256_SHA384, ECDSA_P384_SHA256,
+    ECDSA_P384_SHA384, ED25519,
+};
+pub use mldsa::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
+
+/// Combined PQC + classical `WebPkiSupportedAlgorithms` set (`CertificatePolicy::AllowClassical`).
+///
+/// Prioritizes ML-DSA (`ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44`) before classical schemes.
+pub static ALL_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+    all: &[
+        ML_DSA_65,
+        ML_DSA_87,
+        ML_DSA_44,
+        ED25519,
+        ECDSA_P384_SHA384,
+        ECDSA_P256_SHA256,
+        ECDSA_P256_SHA384,
+        ECDSA_P384_SHA256,
+    ],
+    mapping: &[
+        (SignatureScheme::ML_DSA_65, &[ML_DSA_65]),
+        (SignatureScheme::ML_DSA_87, &[ML_DSA_87]),
+        (SignatureScheme::ML_DSA_44, &[ML_DSA_44]),
+        (SignatureScheme::ED25519, &[ED25519]),
+        (SignatureScheme::ECDSA_NISTP384_SHA384, &[ECDSA_P384_SHA384]),
+        (SignatureScheme::ECDSA_NISTP256_SHA256, &[ECDSA_P256_SHA256]),
+    ],
+};
+
+/// Category 3+ post-quantum-only `WebPkiSupportedAlgorithms` set (`CertificatePolicy::PostQuantumOnly`).
+///
+/// Excludes all classical signature algorithms and Category-2 `ML-DSA-44` from both X.509 chain
+/// verification (`all`) and TLS 1.3 `CertificateVerify` (`mapping`).
+pub static PQC_ONLY_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+    all: &[ML_DSA_65, ML_DSA_87],
+    mapping: &[
+        (SignatureScheme::ML_DSA_65, &[ML_DSA_65]),
+        (SignatureScheme::ML_DSA_87, &[ML_DSA_87]),
+    ],
+};
+
+/// Returns the `WebPkiSupportedAlgorithms` permitted by `policy`.
+pub fn signature_algorithms_for_policy(
+    policy: &TlsPolicy,
+) -> Result<WebPkiSupportedAlgorithms, Error> {
+    policy.validate()?;
+
+    Ok(match policy.certificates() {
+        CertificatePolicy::AllowClassical => ALL_SUPPORTED_ALGORITHMS,
+        CertificatePolicy::PostQuantumOnly => PQC_ONLY_SUPPORTED_ALGORITHMS,
+    })
+}
