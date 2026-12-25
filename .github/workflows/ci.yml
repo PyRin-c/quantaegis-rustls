@@ -24,9 +24,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -38,11 +39,11 @@ jobs:
         run: cargo run --example pqc_tls_demo --locked
       - name: Rustdoc
         run: cargo doc --all-features --locked --no-deps
-      - name: Enforce Policy B dependency, hazmat & SHA-1 gate
+      - name: Enforce Policy B dependency, hazmat & SHA-1 gate (all targets)
         shell: bash
         run: |
           set -euo pipefail
-          TREE="$(cargo tree --locked --all-features -e features)"
+          TREE="$(cargo tree --locked --all-features --target all -e features)"
           echo "$TREE"
           if grep -Eq '(^|[ └├│─])(openssl|openssl-sys|ring|aws-lc-rs|aws-lc-sys|aws-lc-fips-sys|quantaegis-hybrid|quantaegis-sdk|sha1|num-bigint-dig) v' <<<"$TREE"; then
             echo "ERROR: Forbidden crate detected in dependency graph" >&2
@@ -58,8 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b0370f15e7a32973a9170f1a645263f87c5f1d19 # 1.88.0
+        with:
+          toolchain: "1.88.0"
       - run: cargo check --all-targets --locked
 
   deny:
@@ -67,8 +70,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           arguments: --locked check
 
@@ -77,21 +80,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
         with:
+          toolchain: nightly
           components: rustfmt
       - run: cargo +nightly fmt --manifest-path fuzz/Cargo.toml -- --check
-      - run: cargo +nightly check --manifest-path fuzz/Cargo.toml --bins
+      - run: cargo +nightly check --manifest-path fuzz/Cargo.toml --bins --locked
 
   benches-check:
     name: Isolated Benchmarks Compile & Clippy
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - run: cargo fmt --manifest-path benches/Cargo.toml -- --check
       - run: cargo clippy --manifest-path benches/Cargo.toml --all-targets --locked -- -D warnings
@@ -102,11 +107,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.24"
       - name: Check interop formatting

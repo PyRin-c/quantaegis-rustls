@@ -206,8 +206,11 @@ macro_rules! define_variant_decoder {
             let (sk, vk) = match choice_tag {
                 // seed [0] IMPLICIT OCTET STRING (32 bytes)
                 TAG_CTX_0_PRIMITIVE => {
-                    let seed_arr: [u8; 32] = choice_val.try_into().ok()?;
-                    let seed = SecretBytes::new(seed_arr);
+                    if choice_val.len() != 32 {
+                        return None;
+                    }
+                    let mut seed = SecretBytes::new([0u8; 32]);
+                    seed.expose_secret_mut().copy_from_slice(choice_val);
                     let (derived_vk, derived_sk) = $struct_type::from_seed(seed.expose_secret());
                     if let Some(expected_pk) = pub_bytes
                         && !ct_eq_slice(derived_vk.as_bytes(), expected_pk).into_bool()
@@ -244,11 +247,15 @@ macro_rules! define_variant_decoder {
                 TAG_SEQUENCE => {
                     let (s_tag, s_val, rest) = parse_der_tlv(choice_val)?;
                     let (e_tag, e_val, extra) = parse_der_tlv(rest)?;
-                    if s_tag != TAG_OCTET_STRING || e_tag != TAG_OCTET_STRING || !extra.is_empty() {
+                    if s_tag != TAG_OCTET_STRING
+                        || e_tag != TAG_OCTET_STRING
+                        || !extra.is_empty()
+                        || s_val.len() != 32
+                    {
                         return None;
                     }
-                    let seed_arr: [u8; 32] = s_val.try_into().ok()?;
-                    let seed = SecretBytes::new(seed_arr);
+                    let mut seed = SecretBytes::new([0u8; 32]);
+                    seed.expose_secret_mut().copy_from_slice(s_val);
                     let (derived_vk, derived_sk) = $struct_type::from_seed(seed.expose_secret());
                     if e_val.len() != $param_mod::SK_LEN
                         || !ct_eq_slice(derived_sk.expose_bytes(), e_val).into_bool()

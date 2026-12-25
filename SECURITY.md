@@ -31,4 +31,4 @@
 
 ## Reporting a Vulnerability
 
-Do **not** open a public GitHub issue or pull request for suspected cryptographic flaws, side-channel leaks, or memory safety issues. Report findings privately via GitHub Private Vulnerability Reporting once the remote repository is published.
+Do **not** open a public GitHub issue or pull request for suspected cryptographic flaws, side-channel leaks, or memory safety issues. Report findings privately via [GitHub Private Vulnerability Reporting](https://github.com/PyRin-c/quantaegis-rustls/security/advisories/new).

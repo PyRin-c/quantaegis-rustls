@@ -97,10 +97,12 @@ macro_rules! define_tls13_hkdf {
             }
 
             fn expander_for_okm(&self, okm: &OkmBlock) -> Box<dyn HkdfExpander> {
-                let Ok(arr) = <[u8; $hash_len]>::try_from(okm.as_ref()) else {
+                let raw = okm.as_ref();
+                if raw.len() != $hash_len {
                     return Box::new(InvalidHkdfExpander($hash_len));
-                };
-                let prk = SecretBytes::new(arr);
+                }
+                let mut prk = SecretBytes::new([0u8; $hash_len]);
+                prk.expose_secret_mut().copy_from_slice(raw);
                 Box::new($expander_struct { prk })
             }
 

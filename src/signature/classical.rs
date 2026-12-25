@@ -100,6 +100,11 @@ impl SignatureVerificationAlgorithm for EcdsaP256Sha256Verifier {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
+        // RFC 5480 §2.2: accept only uncompressed (0x04) or compressed (0x02/0x03) SEC1 points;
+        // explicitly reject non-standard Tag::Compact (0x05) accepted by sec1::EncodedPoint.
+        if !matches!(public_key.first(), Some(0x02..=0x04)) {
+            return Err(InvalidSignature);
+        }
         let vk =
             p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).map_err(|_| InvalidSignature)?;
         let sig = p256::ecdsa::DerSignature::from_bytes(signature).map_err(|_| InvalidSignature)?;
@@ -129,6 +134,9 @@ impl SignatureVerificationAlgorithm for EcdsaP256Sha384Verifier {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
+        if !matches!(public_key.first(), Some(0x02..=0x04)) {
+            return Err(InvalidSignature);
+        }
         let vk =
             p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).map_err(|_| InvalidSignature)?;
         let sig = p256::ecdsa::DerSignature::from_bytes(signature).map_err(|_| InvalidSignature)?;
@@ -160,6 +168,9 @@ impl SignatureVerificationAlgorithm for EcdsaP384Sha384Verifier {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
+        if !matches!(public_key.first(), Some(0x02..=0x04)) {
+            return Err(InvalidSignature);
+        }
         let vk =
             p384::ecdsa::VerifyingKey::from_sec1_bytes(public_key).map_err(|_| InvalidSignature)?;
         let sig = p384::ecdsa::DerSignature::from_bytes(signature).map_err(|_| InvalidSignature)?;
@@ -189,6 +200,9 @@ impl SignatureVerificationAlgorithm for EcdsaP384Sha256Verifier {
         message: &[u8],
         signature: &[u8],
     ) -> Result<(), InvalidSignature> {
+        if !matches!(public_key.first(), Some(0x02..=0x04)) {
+            return Err(InvalidSignature);
+        }
         let vk =
             p384::ecdsa::VerifyingKey::from_sec1_bytes(public_key).map_err(|_| InvalidSignature)?;
         let sig = p384::ecdsa::DerSignature::from_bytes(signature).map_err(|_| InvalidSignature)?;

@@ -157,6 +157,11 @@ macro_rules! define_ml_dsa_signing_key {
                     .then(|| Box::new($signer_struct(Arc::clone(&self.sk))) as Box<dyn Signer>)
             }
 
+            /// Returns the SPKI public key when known (`seed`, `both`, or PKCS#8 v2 `[1] publicKey`).
+            ///
+            /// For PKCS#8 v1 (`version = 0`) `expandedKey`-only keys where no public key is
+            /// embedded, returns `None`; prefer `seed`, `both`, or PKCS#8 v2 for load-time SPKI
+            /// mismatch and pairwise consistency validation.
             fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
                 let alg: AlgorithmIdentifier = $alg_id;
                 self.vk

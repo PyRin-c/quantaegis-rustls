@@ -138,10 +138,10 @@ fn validate_provider_matches_policy(
 
     let allowed_kx: Vec<NamedGroup> = expected.kx_groups.iter().map(|g| g.name()).collect();
     if active.kx_groups.is_empty()
-        || active
-            .kx_groups
-            .iter()
-            .any(|g| !allowed_kx.contains(&g.name()))
+        || active.kx_groups.iter().any(|g| {
+            !allowed_kx.contains(&g.name())
+                || g.usable_for_version(rustls::ProtocolVersion::TLSv1_2)
+        })
     {
         return Err(Error::InvalidPolicy(
             "config CryptoProvider permits key exchange groups disallowed by TlsPolicy",
@@ -175,6 +175,23 @@ fn validate_provider_matches_policy(
     {
         return Err(Error::InvalidPolicy(
             "config CryptoProvider permits signature schemes disallowed by TlsPolicy",
+        ));
+    }
+
+    let allowed_chain_algs: Vec<_> = expected
+        .signature_verification_algorithms
+        .all
+        .iter()
+        .map(|alg| (alg.public_key_alg_id(), alg.signature_alg_id()))
+        .collect();
+    let active_chain_algs = active.signature_verification_algorithms.all;
+    if active_chain_algs.is_empty()
+        || active_chain_algs.iter().any(|alg| {
+            !allowed_chain_algs.contains(&(alg.public_key_alg_id(), alg.signature_alg_id()))
+        })
+    {
+        return Err(Error::InvalidPolicy(
+            "config CryptoProvider permits X.509 chain verification algorithms disallowed by TlsPolicy",
         ));
     }
 

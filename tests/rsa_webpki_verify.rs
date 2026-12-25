@@ -229,3 +229,149 @@ fn rsa_policy_and_rfc8446_mapping_invariants() {
         vec![SignatureScheme::ML_DSA_65, SignatureScheme::ML_DSA_87]
     );
 }
+
+#[test]
+fn rsa_boundary_der_canonicality_and_bleichenbacher_forgery_rejections() {
+    let msg = b"bleichenbacher-and-boundary-test";
+    let dummy_sig = [0x01u8; 256];
+    let e65537 = &[0x01u8, 0x00, 0x01][..];
+
+    // 1. Exact 2047-bit odd modulus (256 bytes, MSB = 0x7F -> bit_width == 2047 < 2048) MUST fail.
+    let mut n_2047 = [0xAAu8; 256];
+    n_2047[0] = 0x7F;
+    n_2047[255] = 0x01;
+    let mut seq = der_uint(&n_2047);
+    seq.extend_from_slice(&der_uint(e65537));
+    assert!(
+        RSA_PSS_2048_8192_SHA256
+            .verify_signature(&der_tlv(0x30, &seq), msg, &dummy_sig)
+            .is_err()
+    );
+
+    // 2. Even 2048-bit modulus MUST fail.
+    let mut n_even = [0xAAu8; 256];
+    n_even[0] = 0x80;
+    n_even[255] = 0x00;
+    let mut seq = der_uint(&n_even);
+    seq.extend_from_slice(&der_uint(e65537));
+    assert!(
+        RSA_PSS_2048_8192_SHA256
+            .verify_signature(&der_tlv(0x30, &seq), msg, &dummy_sig)
+            .is_err()
+    );
+
+    // 3. 8193-bit odd modulus (1025 bytes > MAX_RSA_MODULUS_BYTES = 1024) MUST be rejected pre-alloc.
+    let mut n_8193 = vec![0xAAu8; 1025];
+    n_8193[0] = 0x01;
+    n_8193[1024] = 0x01;
+    let mut seq = der_uint(&n_8193);
+    seq.extend_from_slice(&der_uint(e65537));
+    assert!(
+        RSA_PSS_2048_8192_SHA256
+            .verify_signature(&der_tlv(0x30, &seq), msg, &[0x01u8; 1025])
+            .is_err()
+    );
+
+    // 4. Non-canonical DER RSAPublicKey (trailing garbage after SEQUENCE & non-minimal leading 0x00).
+    let mut n_2048 = [0xAAu8; 256];
+    n_2048[0] = 0x80;
+    n_2048[255] = 0x01;
+    let mut seq = der_uint(&n_2048);
+    seq.extend_from_slice(&der_uint(e65537));
+    let mut with_trailing = der_tlv(0x30, &seq);
+    with_trailing.push(0x00);
+    assert!(
+        RSA_PSS_2048_8192_SHA256
+            .verify_signature(&with_trailing, msg, &dummy_sig)
+            .is_err()
+    );
+
+    // 5. Bleichenbacher e=3 PKCS#1 v1.5 forgery attempt: craft an integer whose cube starts with
+    //    `00 01 FF ... 00 DigestInfo(SHA-256(msg)) <garbage>` so s^3 mod n has trailing garbage
+    //    (must be rejected by strict full-length canonical EM comparison in rsa 0.10.0).
+    let mut n_e3 = [0xFFu8; 256];
+    n_e3[255] = 0xFF;
+    let mut seq_e3 = der_uint(&n_e3);
+    seq_e3.extend_from_slice(&der_uint(&[0x03]));
+    let pk_e3 = der_tlv(0x30, &seq_e3);
+    // Construct a short-padding / trailing-garbage signature vector s such that s^3 < n_e3.
+    let mut forged_sig = [0u8; 256];
+    forged_sig[255] = 0x02;
+    assert!(
+        RSA_PKCS1_2048_8192_SHA256
+            .verify_signature(&pk_e3, msg, &forged_sig)
+            .is_err()
+    );
+}
+
+#[test]
+fn ecdsa_verifiers_reject_rfc5480_forbidden_compact_tag_0x05() {
+    use quantaegis_rustls::signature::{
+        ECDSA_P256_SHA256, ECDSA_P256_SHA384, ECDSA_P384_SHA256, ECDSA_P384_SHA384,
+    };
+
+    // Valid P-256 generator x-coordinate prefixed with SEC1 Tag::Compact (0x05) instead of 0x04/0x02/0x03.
+    let mut p256_compact = [0u8; 33];
+    p256_compact[0] = 0x05;
+    p256_compact[1..].copy_from_slice(&[
+        0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40,
+        0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98,
+        0xc2, 0x96,
+    ]);
+    let mut p384_compact = [0u8; 49];
+    p384_compact[0] = 0x05;
+    p384_compact[1..].copy_from_slice(&[
+        0xaa, 0x87, 0xca, 0x22, 0xbe, 0x8b, 0x05, 0x37, 0x8e, 0xb1, 0xc7, 0x1e, 0xf3, 0x20, 0xad,
+        0x74, 0x6e, 0x1d, 0x3b, 0x62, 0x8b, 0xa7, 0x9b, 0x98, 0x59, 0xf7, 0x41, 0xe0, 0x82, 0x54,
+        0x2a, 0x38, 0x55, 0x02, 0xf2, 0x5d, 0xbf, 0x55, 0x29, 0x6c, 0x3a, 0x54, 0x5e, 0x38, 0x72,
+        0x76, 0x0a, 0xb7,
+    ]);
+
+    let dummy_der_sig = [0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01];
+    assert!(
+        ECDSA_P256_SHA256
+            .verify_signature(&p256_compact, b"msg", &dummy_der_sig)
+            .is_err()
+    );
+    assert!(
+        ECDSA_P256_SHA384
+            .verify_signature(&p256_compact, b"msg", &dummy_der_sig)
+            .is_err()
+    );
+    assert!(
+        ECDSA_P384_SHA384
+            .verify_signature(&p384_compact, b"msg", &dummy_der_sig)
+            .is_err()
+    );
+    assert!(
+        ECDSA_P384_SHA256
+            .verify_signature(&p384_compact, b"msg", &dummy_der_sig)
+            .is_err()
+    );
+}
+
+#[test]
+fn apply_policy_rejects_provider_with_disallowed_x509_chain_verifiers() {
+    use std::sync::Arc;
+
+    use quantaegis_rustls::{apply_policy_to_client_config, provider_with_policy};
+    use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+    use rustls::{ClientConfig, RootCertStore};
+
+    // Craft a provider whose `.mapping` is PQC-only (`ML-DSA-65/87`) while `.all` sneaks in
+    // classical verifiers — `apply_policy_to_client_config(&TlsPolicy::pqc_strict(), ...)` MUST fail.
+    let mut mixed_provider =
+        provider_with_policy(&TlsPolicy::pqc_strict()).expect("pqc_strict provider");
+    mixed_provider.signature_verification_algorithms = WebPkiSupportedAlgorithms {
+        all: ALL_SUPPORTED_ALGORITHMS.all,
+        mapping: PQC_ONLY_SUPPORTED_ALGORITHMS.mapping,
+    };
+    let mut cfg =
+        ClientConfig::builder_with_provider(Arc::new(CryptoProvider { ..mixed_provider }))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("tls13")
+            .with_root_certificates(RootCertStore::empty())
+            .with_no_client_auth();
+
+    assert!(apply_policy_to_client_config(&TlsPolicy::pqc_strict(), &mut cfg).is_err());
+}

@@ -53,7 +53,8 @@
 
 1. **TLS 1.3 only**: TLS 1.2 is intentionally unsupported.
 2. **RSA is verification-only**: `QuantAegisKeyProvider` and `PqcOnlyKeyProvider` intentionally refuse RSA private keys (PKCS#1 and PKCS#8). `rsa 0.10.0` is used strictly for public-key verification (`2048..=8192` bits) under `CertificatePolicy::AllowClassical` only.
-3. **0-RTT & unverified resumption**: Disabled by default under `HybridRequired` and `PqcStrict` (`max_early_data_size = 0`, `send_half_rtt_data = false`, `DisabledTicketer`, `Resumption::disabled()`).
-4. **`quinn 0.11` client caveat**: `quinn 0.11` hides `rustls::quic::Connection::negotiated_cipher_suite()` from `HandshakeData` and requires a native backend feature for RFC 9001 §5.8 Retry tag verification; see `SECURITY.md` and `src/provider.rs`.
-5. **No FIPS 140-3 CMVP claim**: `fips()` returns `false` on all algorithms.
-6. **Constant-time verification**: Relies on audited constant-time upstream implementations (`quantaegis-*`, `x25519-dalek`, `ed25519-dalek`, `p256`, `p384`, `aes-gcm`, `chacha20poly1305`) plus compiler-level hygiene; formal hardware-level `dudect`/`ctgrind` timing campaigns remain part of the Stage 3 → Stage 4 audit phase.
+3. **RFC 9881 PKCS#8 v1 `expandedKey`-only ML-DSA keys**: Keys encoded as PKCS#8 v1 (`version = 0`) `expandedKey` without an embedded `[1] publicKey` return `SigningKey::public_key() == None` (deferring certificate/key mismatch checks until live handshakes). Prefer `seed`, `both`, or PKCS#8 v2 for load-time SPKI mismatch and pairwise consistency validation.
+4. **0-RTT & unverified resumption**: Disabled by default under `HybridRequired` and `PqcStrict` (`max_early_data_size = 0`, `send_half_rtt_data = false`, `DisabledTicketer`, `Resumption::disabled()`).
+5. **`quinn 0.11` client caveat**: `quinn 0.11` hides `rustls::quic::Connection::negotiated_cipher_suite()` from `HandshakeData` and requires a native backend feature for RFC 9001 §5.8 Retry tag verification; see `SECURITY.md` and `src/provider.rs`.
+6. **No FIPS 140-3 CMVP claim**: `fips()` returns `false` on all algorithms.
+7. **Constant-time verification**: Relies on audited constant-time upstream implementations (`quantaegis-*`, `x25519-dalek`, `ed25519-dalek`, `p256`, `p384`, `aes-gcm`, `chacha20poly1305`) plus compiler-level hygiene; formal hardware-level `dudect`/`ctgrind` timing campaigns remain part of the Stage 3 → Stage 4 audit phase.

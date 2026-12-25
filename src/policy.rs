@@ -190,6 +190,17 @@ impl TlsPolicy {
         self
     }
 
+    /// Configures the TLS 1.3 session resumption policy.
+    ///
+    /// Allows [`TlsProfile::Compatible`] callers to disable resumption explicitly; rejected
+    /// during [`Self::validate`] if enabling resumption under [`TlsProfile::HybridRequired`] or
+    /// [`TlsProfile::PqcStrict`].
+    #[must_use]
+    pub const fn with_resumption(mut self, resumption: ResumptionPolicy) -> Self {
+        self.resumption = resumption;
+        self
+    }
+
     /// Verifies that a post-handshake negotiated TLS 1.3 / QUIC 1-RTT [`CipherSuite`] satisfies
     /// this policy's cipher suite strength requirement.
     ///
@@ -283,5 +294,24 @@ mod tests {
 
         let bad_aes = TlsPolicy::pqc_strict().with_cipher_suites(CipherSuitePolicy::AllowAes128Gcm);
         assert!(matches!(bad_aes.validate(), Err(Error::InvalidPolicy(_))));
+
+        assert_eq!(
+            TlsPolicy::compatible()
+                .with_resumption(ResumptionPolicy::Disabled)
+                .validate(),
+            Ok(())
+        );
+        let bad_res_hybrid =
+            TlsPolicy::hybrid_required().with_resumption(ResumptionPolicy::EnabledWithoutEarlyData);
+        assert!(matches!(
+            bad_res_hybrid.validate(),
+            Err(Error::InvalidPolicy(_))
+        ));
+        let bad_res_strict =
+            TlsPolicy::pqc_strict().with_resumption(ResumptionPolicy::EnabledWithoutEarlyData);
+        assert!(matches!(
+            bad_res_strict.validate(),
+            Err(Error::InvalidPolicy(_))
+        ));
     }
 }
