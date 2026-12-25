@@ -1,5 +1,10 @@
 # quantaegis-rustls
 
+[![CI](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/ci.yml/badge.svg)](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/quantaegis-rustls.svg)](https://crates.io/crates/quantaegis-rustls)
+[![Docs.rs](https://docs.rs/quantaegis-rustls/badge.svg)](https://docs.rs/quantaegis-rustls)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 > **Status: Stage 3 (`pre-audit`) — Pre-`1.0.0`, external audit not completed.**
 > An independent third-party cryptographic audit has not been completed. See [SECURITY.md](SECURITY.md), [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md), and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) for current maturity, traceability, and release gates.
 
