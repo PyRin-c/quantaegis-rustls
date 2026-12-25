@@ -79,7 +79,7 @@ pub enum ResumptionPolicy {
     EnabledWithoutEarlyData,
 }
 
-/// Validated TLS 1.3 policy configuration.
+/// Validated TLS security policy configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TlsPolicy {
     profile: TlsProfile,
@@ -87,6 +87,9 @@ pub struct TlsPolicy {
     certificates: CertificatePolicy,
     cipher_suites: CipherSuitePolicy,
     resumption: ResumptionPolicy,
+    rsa_signing: bool,
+    tls12_compatible: bool,
+    quic_mode: bool,
 }
 
 impl Default for TlsPolicy {
@@ -104,6 +107,9 @@ impl TlsPolicy {
             certificates: CertificatePolicy::AllowClassical,
             cipher_suites: CipherSuitePolicy::AllowAes128Gcm,
             resumption: ResumptionPolicy::EnabledWithoutEarlyData,
+            rsa_signing: false,
+            tls12_compatible: false,
+            quic_mode: false,
         }
     }
 
@@ -118,6 +124,9 @@ impl TlsPolicy {
             certificates: CertificatePolicy::AllowClassical,
             cipher_suites: CipherSuitePolicy::Require256Bit,
             resumption: ResumptionPolicy::Disabled,
+            rsa_signing: false,
+            tls12_compatible: false,
+            quic_mode: false,
         }
     }
 
@@ -132,6 +141,9 @@ impl TlsPolicy {
             certificates: CertificatePolicy::PostQuantumOnly,
             cipher_suites: CipherSuitePolicy::Require256Bit,
             resumption: ResumptionPolicy::Disabled,
+            rsa_signing: false,
+            tls12_compatible: false,
+            quic_mode: false,
         }
     }
 
@@ -160,6 +172,42 @@ impl TlsPolicy {
         self.resumption
     }
 
+    /// Returns whether opt-in Pure-Rust RSA server/client private-key signing (`2048..=4096` bits)
+    /// is enabled for classical migration under [`CertificatePolicy::AllowClassical`].
+    pub const fn rsa_signing(&self) -> bool {
+        self.rsa_signing
+    }
+
+    /// Returns whether opt-in safe TLS 1.2 fallback (`ECDHE` + `AEAD` only) is enabled under
+    /// [`TlsProfile::Compatible`].
+    pub const fn tls12_compatible(&self) -> bool {
+        self.tls12_compatible
+    }
+
+    /// Explicitly enables or disables opt-in Pure-Rust RSA private-key loading and signing
+    /// (`2048..=4096`-bit keys with RSA blinding).
+    ///
+    /// Rejected during [`Self::validate`] unless [`CertificatePolicy::AllowClassical`] is active
+    /// (always forbidden under [`TlsProfile::PqcStrict`]).
+    #[cfg(feature = "rsa-signing")]
+    #[must_use]
+    pub const fn with_rsa_signing(mut self, enabled: bool) -> Self {
+        self.rsa_signing = enabled;
+        self
+    }
+
+    /// Explicitly enables or disables opt-in safe TLS 1.2 fallback (`ECDHE` + `AEAD` only;
+    /// forbids CBC, SHA-1, RC4, 3DES, and static RSA key exchange) for legacy client migration.
+    ///
+    /// Rejected during [`Self::validate`] unless [`TlsProfile::Compatible`] is active and QUIC
+    /// mode is not selected.
+    #[cfg(feature = "tls12")]
+    #[must_use]
+    pub const fn with_tls12_compatible(mut self, enabled: bool) -> Self {
+        self.tls12_compatible = enabled;
+        self
+    }
+
     /// Configures the certificate authentication policy.
     ///
     /// Rejected during [`Self::validate`] if incompatible with [`TlsProfile::PqcStrict`].
@@ -175,6 +223,7 @@ impl TlsPolicy {
     /// and resumption invariants.
     #[must_use]
     pub const fn for_quic(mut self) -> Self {
+        self.quic_mode = true;
         if matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
             self.cipher_suites = CipherSuitePolicy::Prefer256BitWithQuicInitialAes128;
         }
@@ -211,8 +260,7 @@ impl TlsPolicy {
     pub const fn verify_negotiated_cipher_suite(&self, suite: CipherSuite) -> Result<(), Error> {
         match self.cipher_suites {
             CipherSuitePolicy::AllowAes128Gcm => Ok(()),
-            CipherSuitePolicy::Require256Bit
-            | CipherSuitePolicy::Prefer256BitWithQuicInitialAes128 => {
+            CipherSuitePolicy::Prefer256BitWithQuicInitialAes128 => {
                 if matches!(
                     suite,
                     CipherSuite::TLS13_AES_256_GCM_SHA384
@@ -225,11 +273,68 @@ impl TlsPolicy {
                     ))
                 }
             }
+            CipherSuitePolicy::Require256Bit => {
+                let is_tls13_256 = matches!(
+                    suite,
+                    CipherSuite::TLS13_AES_256_GCM_SHA384
+                        | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+                );
+                let is_tls12_256 = self.tls12_compatible
+                    && matches!(
+                        suite,
+                        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+                            | CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+                            | CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+                            | CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+                    );
+                if is_tls13_256 || is_tls12_256 {
+                    Ok(())
+                } else {
+                    Err(Error::InvalidPolicy(
+                        "negotiated cipher suite violates 256-bit TlsPolicy requirement",
+                    ))
+                }
+            }
         }
     }
 
     /// Validates that all policy dimensions are internally consistent and fail-closed.
     pub const fn validate(&self) -> Result<(), Error> {
+        if self.rsa_signing && !matches!(self.certificates, CertificatePolicy::AllowClassical) {
+            return Err(Error::InvalidPolicy(
+                "RSA private-key signing requires CertificatePolicy::AllowClassical",
+            ));
+        }
+        if self.tls12_compatible {
+            if !matches!(self.profile, TlsProfile::Compatible) {
+                return Err(Error::InvalidPolicy(
+                    "safe TLS 1.2 fallback is only permitted under TlsProfile::Compatible",
+                ));
+            }
+            if !matches!(
+                self.key_exchange,
+                KeyExchangePolicy::HybridPreferredWithClassical
+            ) {
+                return Err(Error::InvalidPolicy(
+                    "safe TLS 1.2 fallback requires classical ECDHE compatibility",
+                ));
+            }
+            if !matches!(self.certificates, CertificatePolicy::AllowClassical) {
+                return Err(Error::InvalidPolicy(
+                    "safe TLS 1.2 fallback requires CertificatePolicy::AllowClassical",
+                ));
+            }
+            if self.quic_mode
+                || matches!(
+                    self.cipher_suites,
+                    CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
+                )
+            {
+                return Err(Error::InvalidPolicy(
+                    "TLS 1.2 fallback is incompatible with QUIC policies",
+                ));
+            }
+        }
         match self.profile {
             TlsProfile::Compatible => Ok(()),
             TlsProfile::HybridRequired => {
@@ -246,6 +351,11 @@ impl TlsPolicy {
                 Ok(())
             }
             TlsProfile::PqcStrict => {
+                if self.rsa_signing {
+                    return Err(Error::InvalidPolicy(
+                        "PqcStrict forbids RSA private-key signing",
+                    ));
+                }
                 if matches!(
                     self.key_exchange,
                     KeyExchangePolicy::HybridPreferredWithClassical

@@ -22,6 +22,8 @@ keywords = ["post-quantum", "rustls", "tls13", "ml-kem", "ml-dsa"]
 
 [features]
 default = []
+rsa-signing = []
+tls12 = ["rustls/tls12"]
 
 [dependencies]
 aes = { version = "0.9", default-features = false, features = ["zeroize"] }

@@ -6,7 +6,9 @@
 //! > (`X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`), pure `MLKEM768` / `MLKEM1024`,
 //! > classical `X25519` / `SECP256R1` / `SECP384R1`, FIPS 204 ML-DSA-44/65/87 authentication
 //! > (RFC 9881 PKCS#8 + WebPKI), classical Ed25519 / ECDSA authentication, verification-only
-//! > Public WebPKI RSA (`2048..=8192` bits under `AllowClassical`), mTLS, and `PqcStrict`.
+//! > Public WebPKI RSA (`2048..=8192` bits under `AllowClassical`), mTLS, `PqcStrict`, and
+//! > explicitly opt-in classical migration features (`rsa-signing` for `2048..=4096`-bit RSA signing
+//! > and `tls12` for safe ECDHE+AEAD TLS 1.2 fallback under `Compatible` only).
 //!
 //! # Security & Engineering Invariants
 //! - `#![forbid(unsafe_code)]` across the entire crate.
@@ -28,6 +30,8 @@ pub mod provider;
 pub mod quic;
 pub mod random;
 pub mod signature;
+#[cfg(feature = "tls12")]
+pub mod tls12;
 
 pub use error::Error;
 pub use policy::{
@@ -39,7 +43,9 @@ pub use provider::{
     apply_policy_to_server_config, capabilities, client_config_with_roots,
     client_config_with_roots_and_client_auth, provider, provider_with_policy,
     quic_client_config_with_roots, quic_client_config_with_roots_and_client_auth,
+    quic_server_config_with_cert_resolver, quic_server_config_with_cert_resolver_and_client_auth,
     quic_server_config_with_client_auth, quic_server_config_with_single_cert,
+    server_config_with_cert_resolver, server_config_with_cert_resolver_and_client_auth,
     server_config_with_client_auth, server_config_with_single_cert, verify_quic_connection_policy,
 };
 pub use quic::QUIC_INITIAL_SUITE;

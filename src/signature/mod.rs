@@ -64,6 +64,48 @@ pub static ALL_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupported
     ],
 };
 
+/// Combined PQC + classical `WebPkiSupportedAlgorithms` set for opt-in safe TLS 1.2 fallback
+/// (`CertificatePolicy::AllowClassical` + `TlsPolicy::with_tls12_compatible(true)`).
+///
+/// Extends [`ALL_SUPPORTED_ALGORITHMS`] with `RSA_PKCS1_SHA256/384/512` handshake signature
+/// mappings required by legacy TLS 1.2 peers (SHA-1 remains strictly forbidden).
+#[cfg(feature = "tls12")]
+pub static ALL_SUPPORTED_ALGORITHMS_TLS12: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+    all: ALL_SUPPORTED_ALGORITHMS.all,
+    mapping: &[
+        (SignatureScheme::ML_DSA_65, &[ML_DSA_65]),
+        (SignatureScheme::ML_DSA_87, &[ML_DSA_87]),
+        (SignatureScheme::ML_DSA_44, &[ML_DSA_44]),
+        (SignatureScheme::ED25519, &[ED25519]),
+        (SignatureScheme::ECDSA_NISTP384_SHA384, &[ECDSA_P384_SHA384]),
+        (SignatureScheme::ECDSA_NISTP256_SHA256, &[ECDSA_P256_SHA256]),
+        (SignatureScheme::RSA_PSS_SHA256, &[RSA_PSS_2048_8192_SHA256]),
+        (SignatureScheme::RSA_PSS_SHA384, &[RSA_PSS_2048_8192_SHA384]),
+        (SignatureScheme::RSA_PSS_SHA512, &[RSA_PSS_2048_8192_SHA512]),
+        (
+            SignatureScheme::RSA_PKCS1_SHA256,
+            &[
+                RSA_PKCS1_2048_8192_SHA256,
+                RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+            ],
+        ),
+        (
+            SignatureScheme::RSA_PKCS1_SHA384,
+            &[
+                RSA_PKCS1_2048_8192_SHA384,
+                RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+            ],
+        ),
+        (
+            SignatureScheme::RSA_PKCS1_SHA512,
+            &[
+                RSA_PKCS1_2048_8192_SHA512,
+                RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
+            ],
+        ),
+    ],
+};
+
 /// Category 3+ post-quantum-only `WebPkiSupportedAlgorithms` set (`CertificatePolicy::PostQuantumOnly`).
 ///
 /// Excludes all classical signature algorithms and Category-2 `ML-DSA-44` from both X.509 chain
@@ -83,7 +125,13 @@ pub fn signature_algorithms_for_policy(
     policy.validate()?;
 
     Ok(match policy.certificates() {
-        CertificatePolicy::AllowClassical => ALL_SUPPORTED_ALGORITHMS,
+        CertificatePolicy::AllowClassical => {
+            #[cfg(feature = "tls12")]
+            if policy.tls12_compatible() {
+                return Ok(ALL_SUPPORTED_ALGORITHMS_TLS12);
+            }
+            ALL_SUPPORTED_ALGORITHMS
+        }
         CertificatePolicy::PostQuantumOnly => PQC_ONLY_SUPPORTED_ALGORITHMS,
     })
 }

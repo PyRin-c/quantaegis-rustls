@@ -18,6 +18,14 @@ pub static HKDF_SHA256: &dyn Hkdf = &HkdfSha256;
 /// Pure-Rust TLS 1.3 HKDF-SHA-384 provider.
 pub static HKDF_SHA384: &dyn Hkdf = &HkdfSha384;
 
+/// Pure-Rust RFC 2104 HMAC-SHA-256 provider for opt-in safe TLS 1.2 PRF.
+#[cfg(feature = "tls12")]
+pub static HMAC_SHA256: &dyn rustls::crypto::hmac::Hmac = &HmacSha256;
+
+/// Pure-Rust RFC 2104 HMAC-SHA-384 provider for opt-in safe TLS 1.2 PRF.
+#[cfg(feature = "tls12")]
+pub static HMAC_SHA384: &dyn rustls::crypto::hmac::Hmac = &HmacSha384;
+
 macro_rules! define_tls13_hkdf {
     (
         provider_struct: $provider_struct:ident,
@@ -207,6 +215,73 @@ define_tls13_hkdf! {
     digest_type: Sha384,
     hash_len: 48,
     block_len: 128,
+}
+
+#[cfg(feature = "tls12")]
+macro_rules! define_tls12_hmac {
+    (
+        provider_struct: $provider_struct:ident,
+        key_struct: $key_struct:ident,
+        hmac_fn: $hmac_fn:ident,
+        hash_len: $hash_len:expr,
+    ) => {
+        #[derive(Debug)]
+        struct $provider_struct;
+
+        impl rustls::crypto::hmac::Hmac for $provider_struct {
+            fn with_key(&self, key: &[u8]) -> Box<dyn rustls::crypto::hmac::Key> {
+                Box::new($key_struct {
+                    key: zeroize::Zeroizing::new(key.to_vec()),
+                })
+            }
+
+            fn hash_output_len(&self) -> usize {
+                $hash_len
+            }
+
+            fn fips(&self) -> bool {
+                false
+            }
+        }
+
+        struct $key_struct {
+            key: zeroize::Zeroizing<Vec<u8>>,
+        }
+
+        impl rustls::crypto::hmac::Key for $key_struct {
+            fn sign_concat(&self, first: &[u8], middle: &[&[u8]], last: &[u8]) -> Tag {
+                let mut out = SecretBytes::new([0u8; $hash_len]);
+                $hmac_fn(
+                    self.key.as_slice(),
+                    first,
+                    middle,
+                    last,
+                    out.expose_secret_mut(),
+                );
+                Tag::new(out.expose_secret())
+            }
+
+            fn tag_len(&self) -> usize {
+                $hash_len
+            }
+        }
+    };
+}
+
+#[cfg(feature = "tls12")]
+define_tls12_hmac! {
+    provider_struct: HmacSha256,
+    key_struct: HmacSha256Key,
+    hmac_fn: hmac_sha256_into,
+    hash_len: 32,
+}
+
+#[cfg(feature = "tls12")]
+define_tls12_hmac! {
+    provider_struct: HmacSha384,
+    key_struct: HmacSha384Key,
+    hmac_fn: hmac_sha384_into,
+    hash_len: 48,
 }
 
 #[cfg(test)]

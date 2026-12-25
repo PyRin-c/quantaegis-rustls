@@ -22,7 +22,7 @@ A **Pure-Rust**, `#![forbid(unsafe_code)]` cryptographic provider for [`rustls`]
 - **Post-Quantum & Public WebPKI Authentication (FIPS 204 / RFC 9881)**:
   - `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` signing & WebPKI verification (RFC 9881 PKCS#8 v1/v2 `seed`, `expandedKey`, and `both`)
   - `Ed25519`, `ECDSA P-256`, `ECDSA P-384` signing & verification
-  - **Verification-only Public WebPKI RSA** (`RSA-PSS` SHA-256/384/512 for TLS 1.3 `CertificateVerify`, `RSA-PKCS#1 v1.5` for X.509 chains, `2048..=8192`-bit keys; RSA private-key loading/signing is intentionally forbidden)
+  - **Verification-only Public WebPKI RSA by default** (`RSA-PSS` SHA-256/384/512 for TLS 1.3 `CertificateVerify`, `RSA-PKCS#1 v1.5` for X.509 chains, `2048..=8192`-bit keys; opt-in `2048..=4096`-bit Pure-Rust RSA signing and safe ECDHE+AEAD TLS 1.2 fallback with RFC 7627 EMS are available via Cargo features `rsa-signing` and `tls12` + explicit `TlsPolicy` opt-in, and remain forbidden under `PqcStrict`)
 - **Explicit Fail-Closed Security Policies**:
   - `TlsPolicy::compatible()`, `TlsPolicy::hybrid_required()`, `TlsPolicy::pqc_strict()`, and `.for_quic()` opt-in
   - Disallowed algorithms are omitted from the `CryptoProvider` itself—no silent downgrades

@@ -82,7 +82,8 @@ pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite =
 pub fn cipher_suites_for_policy(policy: &TlsPolicy) -> Result<Vec<SupportedCipherSuite>, Error> {
     policy.validate()?;
 
-    let suites = match policy.cipher_suites() {
+    #[cfg_attr(not(feature = "tls12"), expect(unused_mut))]
+    let mut suites = match policy.cipher_suites() {
         CipherSuitePolicy::AllowAes128Gcm
         | CipherSuitePolicy::Prefer256BitWithQuicInitialAes128 => vec![
             TLS13_AES_256_GCM_SHA384,
@@ -93,6 +94,11 @@ pub fn cipher_suites_for_policy(policy: &TlsPolicy) -> Result<Vec<SupportedCiphe
             vec![TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256]
         }
     };
+
+    #[cfg(feature = "tls12")]
+    if policy.tls12_compatible() {
+        suites.extend(crate::tls12::tls12_cipher_suites_for_policy(policy)?);
+    }
 
     Ok(suites)
 }

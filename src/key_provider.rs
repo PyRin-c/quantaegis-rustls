@@ -12,6 +12,7 @@
 
 mod rfc9881;
 
+use core::cell::RefCell;
 use core::fmt;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use rustls::crypto::{GetRandomFailed, KeyProvider};
 use rustls::sign::{Signer, SigningKey, public_key_to_spki};
 use rustls::{Error as RustlsError, SignatureAlgorithm, SignatureScheme};
 use rustls_pki_types::{AlgorithmIdentifier, PrivateKeyDer, SubjectPublicKeyInfoDer, alg_id};
+use zeroize::Zeroize;
 
 use crate::random::OsSecureRandom;
 use rfc9881::{ParsedMlDsaKey, decode_mldsa_pkcs8_der};
@@ -82,6 +84,334 @@ impl KeyProvider for QuantAegisKeyProvider {
     fn fips(&self) -> bool {
         false
     }
+}
+
+/// Pure-Rust `rustls::crypto::KeyProvider` accepting ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384,
+/// and opt-in Pure-Rust RSA (`2048..=4096` bits) signing keys for TLS 1.3 (`RSA-PSS` only) under
+/// [`crate::CertificatePolicy::AllowClassical`].
+///
+/// Never selected under [`crate::CertificatePolicy::PostQuantumOnly`] /
+/// [`crate::TlsProfile::PqcStrict`].
+#[cfg(feature = "rsa-signing")]
+#[derive(Debug)]
+pub struct QuantAegisRsaKeyProvider;
+
+#[cfg(feature = "rsa-signing")]
+impl KeyProvider for QuantAegisRsaKeyProvider {
+    fn load_private_key(
+        &self,
+        key_der: PrivateKeyDer<'static>,
+    ) -> Result<Arc<dyn SigningKey>, RustlsError> {
+        load_private_key_with_rsa(key_der, false)
+    }
+
+    fn fips(&self) -> bool {
+        false
+    }
+}
+
+/// Pure-Rust `rustls::crypto::KeyProvider` accepting ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384,
+/// and opt-in Pure-Rust RSA (`2048..=4096` bits) signing keys for TLS 1.3 + safe TLS 1.2
+/// (`RSA-PSS` and `RSA-PKCS#1 v1.5` SHA-256/384/512; SHA-1 forbidden).
+#[cfg(all(feature = "rsa-signing", feature = "tls12"))]
+#[derive(Debug)]
+pub struct QuantAegisRsaTls12KeyProvider;
+
+#[cfg(all(feature = "rsa-signing", feature = "tls12"))]
+impl KeyProvider for QuantAegisRsaTls12KeyProvider {
+    fn load_private_key(
+        &self,
+        key_der: PrivateKeyDer<'static>,
+    ) -> Result<Arc<dyn SigningKey>, RustlsError> {
+        load_private_key_with_rsa(key_der, true)
+    }
+
+    fn fips(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(feature = "rsa-signing")]
+fn load_private_key_with_rsa(
+    key_der: PrivateKeyDer<'static>,
+    allow_tls12_pkcs1: bool,
+) -> Result<Arc<dyn SigningKey>, RustlsError> {
+    match &key_der {
+        PrivateKeyDer::Pkcs8(pkcs8_der) => {
+            let bytes = pkcs8_der.secret_pkcs8_der();
+            if let Ok(key) = load_standard_pkcs8(bytes) {
+                return Ok(key);
+            }
+            if let Ok(rsa_key) = parse_and_validate_rsa_pkcs8(bytes) {
+                return Ok(Arc::new(RsaSigningKey {
+                    key: Arc::new(rsa_key),
+                    allow_tls12_pkcs1,
+                }));
+            }
+            Err(RustlsError::General(
+                "unsupported or invalid PKCS#8 private key (expected ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384, or 2048..=4096-bit RSA)"
+                    .into(),
+            ))
+        }
+        PrivateKeyDer::Pkcs1(pkcs1_der) => {
+            let rsa_key = parse_and_validate_rsa_pkcs1(pkcs1_der.secret_pkcs1_der())?;
+            Ok(Arc::new(RsaSigningKey {
+                key: Arc::new(rsa_key),
+                allow_tls12_pkcs1,
+            }))
+        }
+        PrivateKeyDer::Sec1(_) => QuantAegisKeyProvider.load_private_key(key_der),
+        _ => Err(RustlsError::General(
+            "unsupported private key encoding (expected PKCS#8, PKCS#1, or SEC1)".into(),
+        )),
+    }
+}
+
+#[cfg(feature = "rsa-signing")]
+fn load_standard_pkcs8(bytes: &[u8]) -> Result<Arc<dyn SigningKey>, RustlsError> {
+    if let Some(mldsa) = decode_mldsa_pkcs8_der(bytes) {
+        return Ok(mldsa_to_signing_key(mldsa));
+    }
+    if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(bytes) {
+        return Ok(Arc::new(Ed25519SigningKey(Arc::new(key))));
+    }
+    if let Ok(secret) = p256::SecretKey::from_pkcs8_der(bytes) {
+        let signing = p256::ecdsa::SigningKey::from(secret);
+        return Ok(Arc::new(EcdsaP256SigningKey(Arc::new(signing))));
+    }
+    if let Ok(secret) = p384::SecretKey::from_pkcs8_der(bytes) {
+        let signing = p384::ecdsa::SigningKey::from(secret);
+        return Ok(Arc::new(EcdsaP384SigningKey(Arc::new(signing))));
+    }
+    Err(RustlsError::General(
+        "not a standard non-RSA PKCS#8 key".into(),
+    ))
+}
+
+#[cfg(feature = "rsa-signing")]
+const MIN_RSA_SIGNING_BITS: usize = 2048;
+#[cfg(feature = "rsa-signing")]
+const MAX_RSA_SIGNING_BITS: usize = 4096;
+/// Upper bound on RSA private-key DER input size (a 4096-bit PKCS#8/PKCS#1 key is ~2.4 KiB)
+/// enforced *before* big-integer allocation to prevent CPU/memory `DoS` on oversized DER inputs.
+#[cfg(feature = "rsa-signing")]
+const MAX_RSA_PRIVATE_KEY_DER_LEN: usize = 8192;
+
+#[cfg(feature = "rsa-signing")]
+fn validate_rsa_private_key(key: &rsa::PrivateKey) -> Result<(), RustlsError> {
+    use rsa::traits::PublicKeyParts as _;
+
+    // Reuse `rsa 0.10`'s strict size & exponent validation (2048..=4096-bit odd modulus,
+    // odd public exponent 3 <= e <= (1 << 33) - 1). `PrivateKey::from_components` already runs
+    // full mathematical key validation during DER decoding.
+    rsa::PublicKey::new_with_size_limits(
+        key.n().as_ref().clone(),
+        key.e().clone(),
+        MIN_RSA_SIGNING_BITS..=MAX_RSA_SIGNING_BITS,
+    )
+    .map_err(|_| {
+        RustlsError::General(
+            "RSA signing key modulus or public exponent outside permitted 2048..=4096-bit bounds"
+                .into(),
+        )
+    })?;
+    Ok(())
+}
+
+#[cfg(feature = "rsa-signing")]
+fn parse_and_validate_rsa_pkcs8(bytes: &[u8]) -> Result<rsa::PrivateKey, RustlsError> {
+    if bytes.is_empty() || bytes.len() > MAX_RSA_PRIVATE_KEY_DER_LEN {
+        return Err(RustlsError::General(
+            "RSA PKCS#8 private key DER length outside permitted bounds".into(),
+        ));
+    }
+    let key = rsa::PrivateKey::from_pkcs8_der(bytes)
+        .map_err(|_| RustlsError::General("invalid PKCS#8 RSA private key".into()))?;
+    validate_rsa_private_key(&key)?;
+    Ok(key)
+}
+
+#[cfg(feature = "rsa-signing")]
+fn parse_and_validate_rsa_pkcs1(bytes: &[u8]) -> Result<rsa::PrivateKey, RustlsError> {
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+
+    if bytes.is_empty() || bytes.len() > MAX_RSA_PRIVATE_KEY_DER_LEN {
+        return Err(RustlsError::General(
+            "RSA PKCS#1 private key DER length outside permitted bounds".into(),
+        ));
+    }
+    let key = rsa::PrivateKey::from_pkcs1_der(bytes)
+        .map_err(|_| RustlsError::General("invalid PKCS#1 RSA private key".into()))?;
+    validate_rsa_private_key(&key)?;
+    Ok(key)
+}
+
+#[cfg(feature = "rsa-signing")]
+struct RsaSigningKey {
+    key: Arc<rsa::PrivateKey>,
+    allow_tls12_pkcs1: bool,
+}
+
+#[cfg(feature = "rsa-signing")]
+impl fmt::Debug for RsaSigningKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RsaSigningKey")
+            .field("algorithm", &SignatureAlgorithm::RSA)
+            .field("allow_tls12_pkcs1", &self.allow_tls12_pkcs1)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "rsa-signing")]
+impl SigningKey for RsaSigningKey {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        // Prefer RFC 8446 RSASSA-PSS schemes; permit SHA-256/384/512 PKCS#1 v1.5 only when
+        // opt-in TLS 1.2 support is enabled on the active policy and offered by the peer.
+        // SHA-1 is never selected.
+        let preferred: &[SignatureScheme] = if self.allow_tls12_pkcs1 {
+            #[cfg(feature = "tls12")]
+            {
+                &[
+                    SignatureScheme::RSA_PSS_SHA256,
+                    SignatureScheme::RSA_PSS_SHA384,
+                    SignatureScheme::RSA_PSS_SHA512,
+                    SignatureScheme::RSA_PKCS1_SHA256,
+                    SignatureScheme::RSA_PKCS1_SHA384,
+                    SignatureScheme::RSA_PKCS1_SHA512,
+                ]
+            }
+            #[cfg(not(feature = "tls12"))]
+            {
+                &[
+                    SignatureScheme::RSA_PSS_SHA256,
+                    SignatureScheme::RSA_PSS_SHA384,
+                    SignatureScheme::RSA_PSS_SHA512,
+                ]
+            }
+        } else {
+            &[
+                SignatureScheme::RSA_PSS_SHA256,
+                SignatureScheme::RSA_PSS_SHA384,
+                SignatureScheme::RSA_PSS_SHA512,
+            ]
+        };
+
+        preferred
+            .iter()
+            .copied()
+            .find(|scheme| offered.contains(scheme))
+            .map(|scheme| {
+                Box::new(RsaSigner {
+                    key: Arc::clone(&self.key),
+                    scheme,
+                    allow_tls12_pkcs1: self.allow_tls12_pkcs1,
+                }) as Box<dyn Signer>
+            })
+    }
+
+    fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
+        use rsa::pkcs8::EncodePublicKey as _;
+
+        let pub_key = rsa::PublicKey::from(&*self.key);
+        let spki = pub_key.to_public_key_der().ok()?;
+        Some(SubjectPublicKeyInfoDer::from(spki.into_vec()))
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        SignatureAlgorithm::RSA
+    }
+}
+
+#[cfg(feature = "rsa-signing")]
+struct RsaSigner {
+    key: Arc<rsa::PrivateKey>,
+    scheme: SignatureScheme,
+    allow_tls12_pkcs1: bool,
+}
+
+#[cfg(feature = "rsa-signing")]
+impl fmt::Debug for RsaSigner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RsaSigner")
+            .field("scheme", &self.scheme)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "rsa-signing")]
+impl Signer for RsaSigner {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, RustlsError> {
+        // Sign directly via `&self.key` with OS-RNG RSA blinding (zero per-handshake private-key
+        // deep cloning).
+        let mut rng = OsSecureRandom;
+        let sig_bytes = match self.scheme {
+            SignatureScheme::RSA_PSS_SHA256 => self
+                .key
+                .pss_sign_with_rng::<rsa::sha2::Sha256, _>(&mut rng, message),
+            SignatureScheme::RSA_PSS_SHA384 => self
+                .key
+                .pss_sign_with_rng::<rsa::sha2::Sha384, _>(&mut rng, message),
+            SignatureScheme::RSA_PSS_SHA512 => self
+                .key
+                .pss_sign_with_rng::<rsa::sha2::Sha512, _>(&mut rng, message),
+            #[cfg(feature = "tls12")]
+            SignatureScheme::RSA_PKCS1_SHA256 if self.allow_tls12_pkcs1 => {
+                self.key
+                    .pkcs1v15_sign_with_rng::<rsa::sha2::Sha256, _>(&mut rng, message)
+            }
+            #[cfg(feature = "tls12")]
+            SignatureScheme::RSA_PKCS1_SHA384 if self.allow_tls12_pkcs1 => {
+                self.key
+                    .pkcs1v15_sign_with_rng::<rsa::sha2::Sha384, _>(&mut rng, message)
+            }
+            #[cfg(feature = "tls12")]
+            SignatureScheme::RSA_PKCS1_SHA512 if self.allow_tls12_pkcs1 => {
+                self.key
+                    .pkcs1v15_sign_with_rng::<rsa::sha2::Sha512, _>(&mut rng, message)
+            }
+            _ => {
+                let _ = self.allow_tls12_pkcs1;
+                return Err(RustlsError::General(
+                    "unsupported RSA signature scheme requested".into(),
+                ));
+            }
+        }
+        .map_err(|_| RustlsError::General("RSA signing failed".into()))?;
+        Ok(sig_bytes)
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.scheme
+    }
+}
+
+thread_local! {
+    static MLDSA_SIGN_WORKSPACE: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with a zeroized-on-exit `u32` workspace slice of length `words`, reusing a
+/// thread-local buffer to avoid per-handshake 16–57 KiB heap allocations during ML-DSA signing.
+fn with_mldsa_signing_workspace<T>(words: usize, f: impl FnOnce(&mut [u32]) -> T) -> T {
+    struct ZeroizeOnDrop<'a>(&'a mut [u32]);
+    impl Drop for ZeroizeOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.zeroize();
+        }
+    }
+
+    MLDSA_SIGN_WORKSPACE.with(|cell| {
+        if let Ok(mut buf) = cell.try_borrow_mut() {
+            if buf.len() < words {
+                buf.resize(words, 0);
+            }
+            let guard = ZeroizeOnDrop(&mut buf[..words]);
+            f(guard.0)
+        } else {
+            let mut fallback = vec![0u32; words];
+            let guard = ZeroizeOnDrop(&mut fallback[..words]);
+            f(guard.0)
+        }
+    })
 }
 
 /// Strict post-quantum `rustls::crypto::KeyProvider` accepting only Category 3+ ML-DSA keys
@@ -188,14 +518,15 @@ macro_rules! define_ml_dsa_signing_key {
             fn sign(&self, message: &[u8]) -> Result<Vec<u8>, RustlsError> {
                 let mut rng = OsSecureRandom;
                 let mut sig = vec![0u8; $param_mod::SIG_LEN];
-                let mut workspace = vec![0u32; $param_mod::SIGNING_WORKSPACE_WORDS];
                 // draft-ietf-tls-mldsa: Pure ML-DSA with empty context string.
-                self.0
-                    .sign_into_with_workspace(message, &[], &mut rng, &mut sig, &mut workspace)
-                    .map_err(|err| match err {
-                        quantaegis_core::Error::RngFailure => RustlsError::from(GetRandomFailed),
-                        _ => RustlsError::General("ML-DSA signing failed".into()),
-                    })?;
+                with_mldsa_signing_workspace($param_mod::SIGNING_WORKSPACE_WORDS, |workspace| {
+                    self.0
+                        .sign_into_with_workspace(message, &[], &mut rng, &mut sig, workspace)
+                })
+                .map_err(|err| match err {
+                    quantaegis_core::Error::RngFailure => RustlsError::from(GetRandomFailed),
+                    _ => RustlsError::General("ML-DSA signing failed".into()),
+                })?;
                 Ok(sig)
             }
 

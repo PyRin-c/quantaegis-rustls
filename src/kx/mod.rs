@@ -74,6 +74,58 @@ pub const SECP384R1MLKEM1024_SHARED_SECRET_LEN: usize = 80;
 pub(crate) const INVALID_KEY_SHARE: RustlsError =
     RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
 
+/// Classical `X25519` ECDHE key exchange group permitting opt-in TLS 1.2 fallback as well as
+/// TLS 1.3.
+#[cfg(feature = "tls12")]
+pub static X25519_TLS12: &dyn SupportedKxGroup = &Tls12CompatGroup(X25519);
+
+/// Classical `secp256r1` (NIST P-256) ECDHE key exchange group permitting opt-in TLS 1.2 fallback
+/// as well as TLS 1.3.
+#[cfg(feature = "tls12")]
+pub static SECP256R1_TLS12: &dyn SupportedKxGroup = &Tls12CompatGroup(SECP256R1);
+
+/// Classical `secp384r1` (NIST P-384) ECDHE key exchange group permitting opt-in TLS 1.2 fallback
+/// as well as TLS 1.3.
+#[cfg(feature = "tls12")]
+pub static SECP384R1_TLS12: &dyn SupportedKxGroup = &Tls12CompatGroup(SECP384R1);
+
+#[cfg(feature = "tls12")]
+#[derive(Debug)]
+struct Tls12CompatGroup(&'static dyn SupportedKxGroup);
+
+#[cfg(feature = "tls12")]
+impl SupportedKxGroup for Tls12CompatGroup {
+    fn start(&self) -> Result<Box<dyn rustls::crypto::ActiveKeyExchange>, RustlsError> {
+        self.0.start()
+    }
+
+    fn start_and_complete(
+        &self,
+        client_share: &[u8],
+    ) -> Result<rustls::crypto::CompletedKeyExchange, RustlsError> {
+        self.0.start_and_complete(client_share)
+    }
+
+    fn ffdhe_group(&self) -> Option<rustls::ffdhe_groups::FfdheGroup<'static>> {
+        self.0.ffdhe_group()
+    }
+
+    fn name(&self) -> NamedGroup {
+        self.0.name()
+    }
+
+    fn fips(&self) -> bool {
+        self.0.fips()
+    }
+
+    fn usable_for_version(&self, version: rustls::ProtocolVersion) -> bool {
+        matches!(
+            version,
+            rustls::ProtocolVersion::TLSv1_3 | rustls::ProtocolVersion::TLSv1_2
+        )
+    }
+}
+
 /// RFC 10024 `X25519MLKEM768` hybrid key exchange (`ML-KEM-768 || X25519`).
 pub static X25519MLKEM768: &dyn SupportedKxGroup = &hybrid::Hybrid {
     classical: X25519,
@@ -131,14 +183,27 @@ pub fn kx_groups_for_policy(
     policy.validate()?;
 
     let groups: Vec<&'static dyn SupportedKxGroup> = match policy.key_exchange() {
-        KeyExchangePolicy::HybridPreferredWithClassical => vec![
-            X25519MLKEM768,
-            SECP256R1MLKEM768,
-            SECP384R1MLKEM1024,
-            X25519,
-            SECP256R1,
-            SECP384R1,
-        ],
+        KeyExchangePolicy::HybridPreferredWithClassical => {
+            #[cfg(feature = "tls12")]
+            if policy.tls12_compatible() {
+                return Ok(vec![
+                    X25519MLKEM768,
+                    SECP256R1MLKEM768,
+                    SECP384R1MLKEM1024,
+                    X25519_TLS12,
+                    SECP256R1_TLS12,
+                    SECP384R1_TLS12,
+                ]);
+            }
+            vec![
+                X25519MLKEM768,
+                SECP256R1MLKEM768,
+                SECP384R1MLKEM1024,
+                X25519,
+                SECP256R1,
+                SECP384R1,
+            ]
+        }
         KeyExchangePolicy::HybridOnly => {
             vec![X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024]
         }

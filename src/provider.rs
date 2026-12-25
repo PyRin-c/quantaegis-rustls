@@ -14,6 +14,10 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::Error;
 use crate::aead::cipher_suites_for_policy;
+#[cfg(feature = "rsa-signing")]
+use crate::key_provider::QuantAegisRsaKeyProvider;
+#[cfg(all(feature = "rsa-signing", feature = "tls12"))]
+use crate::key_provider::QuantAegisRsaTls12KeyProvider;
 use crate::key_provider::{PqcOnlyKeyProvider, QuantAegisKeyProvider};
 use crate::kx::kx_groups_for_policy;
 use crate::policy::{
@@ -71,7 +75,26 @@ pub fn provider_with_policy(policy: &TlsPolicy) -> Result<CryptoProvider, Error>
     policy.validate()?;
 
     let key_provider: &'static dyn KeyProvider = match policy.certificates() {
-        CertificatePolicy::AllowClassical => &QuantAegisKeyProvider,
+        CertificatePolicy::AllowClassical => {
+            #[cfg(all(feature = "rsa-signing", feature = "tls12"))]
+            if policy.rsa_signing() && policy.tls12_compatible() {
+                &QuantAegisRsaTls12KeyProvider
+            } else if policy.rsa_signing() {
+                &QuantAegisRsaKeyProvider
+            } else {
+                &QuantAegisKeyProvider
+            }
+            #[cfg(all(feature = "rsa-signing", not(feature = "tls12")))]
+            if policy.rsa_signing() {
+                &QuantAegisRsaKeyProvider
+            } else {
+                &QuantAegisKeyProvider
+            }
+            #[cfg(not(feature = "rsa-signing"))]
+            {
+                &QuantAegisKeyProvider
+            }
+        }
         CertificatePolicy::PostQuantumOnly => &PqcOnlyKeyProvider,
     };
 
@@ -94,18 +117,23 @@ pub fn apply_policy_to_client_config(
     validate_provider_matches_policy(policy, config.crypto_provider())?;
     config.enable_early_data = false;
     config.kx_selector = &PolicyKeyShareSelector;
+    #[cfg(feature = "tls12")]
+    {
+        // RFC 7627 / RFC 9325 §4.1: mandate Extended Master Secret on all TLS 1.2 handshakes.
+        config.require_ems = true;
+    }
     if matches!(policy.resumption(), ResumptionPolicy::Disabled) {
         config.resumption = Resumption::disabled();
     }
     Ok(())
 }
 
-/// Applies non-provider TLS 1.3 policy invariants (`max_early_data_size`, `send_half_rtt_data`,
-/// `ignore_client_order`, `session_storage`, stateless `ticketer`, `send_tls13_tickets`,
-/// `max_tls13_tickets`, and in-handshake 256-bit suite enforcement under
-/// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`]) to a finalized [`ServerConfig`],
-/// after verifying that `config.crypto_provider()` does not permit algorithms forbidden by
-/// `policy`.
+/// Applies non-provider TLS policy invariants (`max_early_data_size`, `send_half_rtt_data`,
+/// `ignore_client_order`, `require_ems`, `session_storage`, stateless `ticketer`,
+/// `send_tls13_tickets`, `max_tls13_tickets`, and fail-closed `PolicyEnforcingCertResolver`
+/// covering server signing-key policy compliance and QUIC 256-bit suite enforcement) to a
+/// finalized [`ServerConfig`], after verifying that `config.crypto_provider()` does not permit
+/// algorithms forbidden by `policy`.
 pub fn apply_policy_to_server_config(
     policy: &TlsPolicy,
     config: &mut ServerConfig,
@@ -114,13 +142,23 @@ pub fn apply_policy_to_server_config(
     config.max_early_data_size = 0;
     config.send_half_rtt_data = false;
     config.ignore_client_order = true;
-    if matches!(
-        policy.cipher_suites(),
-        CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
-    ) {
-        let inner = Arc::clone(&config.cert_resolver);
-        config.cert_resolver = Arc::new(Require256BitOfferCertResolver(inner));
+    #[cfg(feature = "tls12")]
+    {
+        // RFC 7627 / RFC 9325 §4.1: mandate Extended Master Secret on all TLS 1.2 handshakes.
+        config.require_ems = true;
     }
+
+    let inner = Arc::clone(&config.cert_resolver);
+    config.cert_resolver = Arc::new(PolicyEnforcingCertResolver {
+        inner,
+        require_256_bit_offer: matches!(
+            policy.cipher_suites(),
+            CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
+        ),
+        pqc_category3_only: matches!(policy.certificates(), CertificatePolicy::PostQuantumOnly),
+        allow_rsa_signing: policy.rsa_signing(),
+    });
+
     if matches!(policy.resumption(), ResumptionPolicy::Disabled) {
         config.session_storage = Arc::new(NoServerSessionStorage {});
         config.ticketer = Arc::new(DisabledTicketer);
@@ -137,14 +175,20 @@ fn validate_provider_matches_policy(
     let expected = provider_with_policy(policy)?;
 
     let allowed_kx: Vec<NamedGroup> = expected.kx_groups.iter().map(|g| g.name()).collect();
+    let allow_tls12_kx = policy.tls12_compatible();
+    let has_pq_kx = active
+        .kx_groups
+        .iter()
+        .any(|g| PolicyKeyShareSelector::is_post_quantum_or_hybrid(g.name()));
     if active.kx_groups.is_empty()
+        || !has_pq_kx
         || active.kx_groups.iter().any(|g| {
             !allowed_kx.contains(&g.name())
-                || g.usable_for_version(rustls::ProtocolVersion::TLSv1_2)
+                || (!allow_tls12_kx && g.usable_for_version(rustls::ProtocolVersion::TLSv1_2))
         })
     {
         return Err(Error::InvalidPolicy(
-            "config CryptoProvider permits key exchange groups disallowed by TlsPolicy",
+            "config CryptoProvider permits key exchange groups disallowed by TlsPolicy or omits PQ/hybrid groups",
         ));
     }
 
@@ -153,14 +197,19 @@ fn validate_provider_matches_policy(
         .iter()
         .map(rustls::SupportedCipherSuite::suite)
         .collect();
+    let has_tls13_suite = active.cipher_suites.iter().any(|s| s.tls13().is_some());
+    let unexpected_tls12_suite =
+        !policy.tls12_compatible() && active.cipher_suites.iter().any(|s| s.tls13().is_none());
     if active.cipher_suites.is_empty()
+        || !has_tls13_suite
+        || unexpected_tls12_suite
         || active
             .cipher_suites
             .iter()
             .any(|s| !allowed_suites.contains(&s.suite()))
     {
         return Err(Error::InvalidPolicy(
-            "config CryptoProvider permits cipher suites disallowed by TlsPolicy",
+            "config CryptoProvider permits cipher suites disallowed by TlsPolicy or omits TLS 1.3 suites",
         ));
     }
 
@@ -199,24 +248,42 @@ fn validate_provider_matches_policy(
 }
 
 #[derive(Debug)]
-struct Require256BitOfferCertResolver(Arc<dyn ResolvesServerCert>);
+struct PolicyEnforcingCertResolver {
+    inner: Arc<dyn ResolvesServerCert>,
+    require_256_bit_offer: bool,
+    pqc_category3_only: bool,
+    allow_rsa_signing: bool,
+}
 
-impl ResolvesServerCert for Require256BitOfferCertResolver {
+impl ResolvesServerCert for PolicyEnforcingCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let offers_256_bit = client_hello.cipher_suites().iter().any(|cs| {
-            matches!(
-                *cs,
-                CipherSuite::TLS13_AES_256_GCM_SHA384 | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
-            )
-        });
-        if !offers_256_bit {
+        if self.require_256_bit_offer {
+            let offers_256_bit = client_hello.cipher_suites().iter().any(|cs| {
+                matches!(
+                    *cs,
+                    CipherSuite::TLS13_AES_256_GCM_SHA384
+                        | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+                )
+            });
+            if !offers_256_bit {
+                return None;
+            }
+        }
+
+        let ck = self.inner.resolve(client_hello)?;
+        if self.pqc_category3_only {
+            // Enforce Category 3+ ML-DSA-65 or ML-DSA-87 server signing keys even when a caller
+            // supplies a custom `ResolvesServerCert` (which bypasses `KeyProvider`).
+            ck.key
+                .choose_scheme(&[SignatureScheme::ML_DSA_65, SignatureScheme::ML_DSA_87])?;
+        } else if !self.allow_rsa_signing && ck.key.algorithm() == rustls::SignatureAlgorithm::RSA {
             return None;
         }
-        self.0.resolve(client_hello)
+        Some(ck)
     }
 
     fn only_raw_public_keys(&self) -> bool {
-        self.0.only_raw_public_keys()
+        self.inner.only_raw_public_keys()
     }
 }
 
@@ -253,13 +320,38 @@ fn reject_quic_only_policy_for_tcp_tls(policy: &TlsPolicy) -> Result<(), Error> 
     Ok(())
 }
 
+static TLS13_ONLY_VERSIONS: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+#[cfg(feature = "tls12")]
+static TLS13_AND_TLS12_VERSIONS: &[&rustls::SupportedProtocolVersion] =
+    &[&rustls::version::TLS13, &rustls::version::TLS12];
+
+fn protocol_versions_for_policy(
+    policy: &TlsPolicy,
+) -> &'static [&'static rustls::SupportedProtocolVersion] {
+    #[cfg(feature = "tls12")]
+    if policy.tls12_compatible() {
+        return TLS13_AND_TLS12_VERSIONS;
+    }
+    let _ = policy;
+    TLS13_ONLY_VERSIONS
+}
+
+fn reject_tls12_for_quic(policy: &TlsPolicy) -> Result<(), Error> {
+    if policy.tls12_compatible() {
+        return Err(Error::InvalidPolicy(
+            "QUIC requires TLS 1.3 only; disable tls12_compatible for QUIC configs",
+        ));
+    }
+    Ok(())
+}
+
 fn build_client_config_with_roots(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, Error> {
     let provider = Arc::new(provider_with_policy(policy)?);
     let mut config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     apply_policy_to_client_config(policy, &mut config)?;
@@ -274,7 +366,7 @@ fn build_client_config_with_roots_and_client_auth(
 ) -> Result<ClientConfig, Error> {
     let provider = Arc::new(provider_with_policy(policy)?);
     let mut config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
         .with_root_certificates(roots)
         .with_client_auth_cert(client_cert_chain, client_key_der)?;
     apply_policy_to_client_config(policy, &mut config)?;
@@ -288,7 +380,7 @@ fn build_server_config_with_single_cert(
 ) -> Result<ServerConfig, Error> {
     let provider = Arc::new(provider_with_policy(policy)?);
     let mut config = ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
         .with_no_client_auth()
         .with_single_cert(cert_chain, key_der)?;
     apply_policy_to_server_config(policy, &mut config)?;
@@ -310,9 +402,43 @@ fn build_server_config_with_client_auth(
             })?;
 
     let mut config = ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(cert_chain, key_der)?;
+    apply_policy_to_server_config(policy, &mut config)?;
+    Ok(config)
+}
+
+fn build_server_config_with_cert_resolver(
+    policy: &TlsPolicy,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    let provider = Arc::new(provider_with_policy(policy)?);
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
+        .with_no_client_auth()
+        .with_cert_resolver(cert_resolver);
+    apply_policy_to_server_config(policy, &mut config)?;
+    Ok(config)
+}
+
+fn build_server_config_with_cert_resolver_and_client_auth(
+    policy: &TlsPolicy,
+    client_roots: impl Into<Arc<RootCertStore>>,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    let provider = Arc::new(provider_with_policy(policy)?);
+    let client_verifier =
+        WebPkiClientVerifier::builder_with_provider(client_roots.into(), Arc::clone(&provider))
+            .build()
+            .map_err(|_| {
+                Error::InvalidPolicy("failed to build WebPKI client certificate verifier")
+            })?;
+
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(protocol_versions_for_policy(policy))?
+        .with_client_cert_verifier(client_verifier)
+        .with_cert_resolver(cert_resolver);
     apply_policy_to_server_config(policy, &mut config)?;
     Ok(config)
 }
@@ -373,6 +499,34 @@ pub fn server_config_with_client_auth(
     build_server_config_with_client_auth(policy, client_roots, cert_chain, key_der)
 }
 
+/// Builds a TCP TLS [`ServerConfig`] using a custom [`ResolvesServerCert`] (for multi-host SNI
+/// and dynamic certificate rotation) with all `policy` invariants enforced.
+///
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies.
+/// Do not overwrite `config.cert_resolver` after this function returns; perform dynamic updates
+/// inside your [`ResolvesServerCert`] implementation.
+pub fn server_config_with_cert_resolver(
+    policy: &TlsPolicy,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_server_config_with_cert_resolver(policy, cert_resolver)
+}
+
+/// Builds a TCP TLS mTLS [`ServerConfig`] using mandatory client certificate verification against
+/// `client_roots` and a custom [`ResolvesServerCert`] for multi-host SNI / dynamic certificate
+/// rotation.
+///
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies.
+pub fn server_config_with_cert_resolver_and_client_auth(
+    policy: &TlsPolicy,
+    client_roots: impl Into<Arc<RootCertStore>>,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_server_config_with_cert_resolver_and_client_auth(policy, client_roots, cert_resolver)
+}
+
 /// Builds a QUIC-validated TLS 1.3 [`ClientConfig`] configured with `policy` and `roots`
 /// (no client auth).
 ///
@@ -397,6 +551,7 @@ pub fn quic_client_config_with_roots(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, Error> {
+    reject_tls12_for_quic(policy)?;
     let config = build_client_config_with_roots(policy, roots)?;
     let _initial = config.check_quic()?;
     Ok(config)
@@ -413,6 +568,7 @@ pub fn quic_client_config_with_roots_and_client_auth(
     client_cert_chain: Vec<CertificateDer<'static>>,
     client_key_der: PrivateKeyDer<'static>,
 ) -> Result<ClientConfig, Error> {
+    reject_tls12_for_quic(policy)?;
     let config = build_client_config_with_roots_and_client_auth(
         policy,
         roots,
@@ -438,6 +594,7 @@ pub fn quic_server_config_with_single_cert(
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
 ) -> Result<ServerConfig, Error> {
+    reject_tls12_for_quic(policy)?;
     let config = build_server_config_with_single_cert(policy, cert_chain, key_der)?;
     let _initial = config.quic_initial_suite()?;
     Ok(config)
@@ -457,7 +614,43 @@ pub fn quic_server_config_with_client_auth(
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
 ) -> Result<ServerConfig, Error> {
+    reject_tls12_for_quic(policy)?;
     let config = build_server_config_with_client_auth(policy, client_roots, cert_chain, key_der)?;
+    let _initial = config.quic_initial_suite()?;
+    Ok(config)
+}
+
+/// Builds a QUIC-validated TLS 1.3 [`ServerConfig`] using a custom [`ResolvesServerCert`] for
+/// multi-host SNI and dynamic certificate rotation.
+///
+/// Wraps `cert_resolver` with in-handshake 256-bit suite enforcement automatically under
+/// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`]. Do not overwrite
+/// `config.cert_resolver` after this function returns.
+pub fn quic_server_config_with_cert_resolver(
+    policy: &TlsPolicy,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    reject_tls12_for_quic(policy)?;
+    let config = build_server_config_with_cert_resolver(policy, cert_resolver)?;
+    let _initial = config.quic_initial_suite()?;
+    Ok(config)
+}
+
+/// Builds a QUIC-validated TLS 1.3 mTLS [`ServerConfig`] using mandatory client certificate
+/// verification against `client_roots` and a custom [`ResolvesServerCert`].
+///
+/// See [`quic_server_config_with_client_auth`] for RFC 9001 §4.4 1-RTT ordering requirements.
+pub fn quic_server_config_with_cert_resolver_and_client_auth(
+    policy: &TlsPolicy,
+    client_roots: impl Into<Arc<RootCertStore>>,
+    cert_resolver: Arc<dyn ResolvesServerCert>,
+) -> Result<ServerConfig, Error> {
+    reject_tls12_for_quic(policy)?;
+    let config = build_server_config_with_cert_resolver_and_client_auth(
+        policy,
+        client_roots,
+        cert_resolver,
+    )?;
     let _initial = config.quic_initial_suite()?;
     Ok(config)
 }
@@ -510,10 +703,11 @@ pub struct Capabilities {
 /// Returns a secret-free [`Capabilities`] report describing what `policy` activates.
 pub fn capabilities(policy: &TlsPolicy) -> Result<Capabilities, Error> {
     let prov = provider_with_policy(policy)?;
-    let quic_compatible = prov.cipher_suites.iter().any(|s| {
-        s.suite() == CipherSuite::TLS13_AES_128_GCM_SHA256
-            && s.tls13().is_some_and(|t| t.quic.is_some())
-    });
+    let quic_compatible = !policy.tls12_compatible()
+        && prov.cipher_suites.iter().any(|s| {
+            s.suite() == CipherSuite::TLS13_AES_128_GCM_SHA256
+                && s.tls13().is_some_and(|t| t.quic.is_some())
+        });
     Ok(Capabilities {
         profile: policy.profile(),
         kx_groups: prov.kx_groups.iter().map(|group| group.name()).collect(),

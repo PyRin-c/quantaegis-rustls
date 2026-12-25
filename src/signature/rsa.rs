@@ -2,10 +2,12 @@
 //! verification (`rsa 0.10.0`, zero `unsafe`, `RUSTSEC-2023-0071` patched).
 //!
 //! # Security Invariants
-//! - **Verification only**: RSA private-key loading and TLS 1.3 server/client RSA signing are
-//!   intentionally **forbidden** in `QuantAegisKeyProvider` and `PqcOnlyKeyProvider`. Only public
-//!   key verification (needed to validate real-world `WebPKI` trust anchors, intermediates, and
-//!   classical peer servers under [`crate::CertificatePolicy::AllowClassical`]) is exposed here.
+//! - **Verification only by default**: `QuantAegisKeyProvider` and `PqcOnlyKeyProvider` forbid RSA
+//!   private-key loading and signing. Only public key verification (needed to validate real-world
+//!   `WebPKI` trust anchors, intermediates, and classical peer servers under
+//!   [`crate::CertificatePolicy::AllowClassical`]) is exposed in this module. Opt-in `2048..=4096`-bit
+//!   RSA signing is separately gated behind Cargo feature `rsa-signing` and explicit
+//!   `TlsPolicy::with_rsa_signing(true)`.
 //! - **Strict modulus & exponent bounds**: Overrides `rsa 0.10.0`'s 1024-bit default minimum by
 //!   enforcing `2048..=8192`-bit odd moduli and odd public exponents `3 <= e <= (1 << 33) - 1`.
 //! - **RFC 8446 §4.2.3 compliance**:
