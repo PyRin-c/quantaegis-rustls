@@ -16,8 +16,12 @@ env:
 
 jobs:
   lint-and-test:
-    name: Lint, Test, Rustdoc & Supply-Chain Gate
-    runs-on: ubuntu-latest
+    name: Lint, Test, Example, Rustdoc & Supply-Chain Gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +32,10 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
-      - name: Unit & integration tests
+      - name: Unit, integration & fuzz-smoke tests
         run: cargo test --all-targets --all-features --locked
+      - name: Run example CLI
+        run: cargo run --example pqc_tls_demo --locked
       - name: Rustdoc
         run: cargo doc --all-features --locked --no-deps
       - name: Enforce Policy B dependency & hazmat gate
@@ -46,6 +52,19 @@ jobs:
             echo "ERROR: QuantAegis hazmat feature enabled in standard build" >&2
             exit 1
           fi
+
+  benches-check:
+    name: Isolated Benchmarks Compile & Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path benches/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path benches/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path benches/Cargo.toml --benches --locked
 
   msrv:
     name: MSRV Check (Rust 1.88.0)

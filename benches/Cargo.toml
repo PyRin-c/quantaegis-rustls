@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "quantaegis-rustls-benches"
+version = "0.1.0-alpha.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+# Isolated Criterion benchmark workspace (excluded from the root Policy-B dependency graph
+# so apples-to-apples comparisons against reference `rustls` (`aws_lc_rs`) never contaminate
+# the Pure-Rust production build).
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+quantaegis-rustls = { path = ".." }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
+rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "tls_and_quic"
+harness = false

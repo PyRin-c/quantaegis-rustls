@@ -1,0 +1,44 @@
+[workspace]
+
+[package]
+name = "quantaegis-rustls-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+quantaegis-rustls = { path = ".." }
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "kx_shares"
+path = "fuzz_targets/kx_shares.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfc9881_pkcs8"
+path = "fuzz_targets/rfc9881_pkcs8.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mldsa_verify"
+path = "fuzz_targets/mldsa_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quic_hp_and_aead"
+path = "fuzz_targets/quic_hp_and_aead.rs"
+test = false
+doc = false
+bench = false

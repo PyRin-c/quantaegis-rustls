@@ -1,6 +1,6 @@
 # quantaegis-rustls
 
-> **Status: Stage 1 (`experimental` / M4 QUIC support complete) — Pre-`1.0.0`, not ready for production use.**
+> **Status: Stage 2 (`hardened` / M5 fuzzing, benchmarks, and hardening complete) — Pre-`1.0.0`, external audit not completed.**
 > An independent third-party cryptographic audit has not been completed. See [SECURITY.md](SECURITY.md) for current maturity and guarantees.
 
 `quantaegis-rustls` is an independent, Pure-Rust `rustls` (`0.23.x`) cryptographic provider centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (`ML-KEM` / `ML-DSA`).
@@ -8,10 +8,10 @@
 ## Development Strategy: B → A → C
 
 1. **B (Primary target)**: Build a standalone Pure-Rust `rustls::crypto::CryptoProvider` using QuantAegis Layer 1 primitives (`quantaegis-core`, `quantaegis-ml-kem`, `quantaegis-ml-dsa`) together with audited Pure-Rust crates for classical crypto, AEAD, hash/HKDF, and OS CSPRNG. Standard builds do **not** require OpenSSL, AWS-LC, or `ring`.
-2. **A (Isolated comparison / diagnostics only)**: If differential debugging or benchmarking against an existing provider is needed, keep it in an isolated, excluded crate — never in standard builds and never as an implicit fallback.
+2. **A (Isolated comparison / diagnostics only)**: Differential interop and apples-to-apples benchmarks against reference `rustls` (`aws_lc_rs`) live in isolated excluded workspaces (`interop/`, `benches/`) — never in standard builds and never as an implicit fallback.
 3. **C (Selective long-term in-housing)**: Consider replacing external pure-Rust primitives with QuantAegis implementations only when justified by a dedicated ADR, specification vectors, constant-time evidence, and audit plan.
 
-## Current Milestone (M4: QUIC Packet & Header Protection)
+## Current Milestone (M5: Fuzzing, Benchmarks, Examples & Hardening)
 
 Implemented and verified:
 - **Policy-B Standalone Provider (`provider`, `provider_with_policy`, `capabilities`)**:
@@ -21,20 +21,18 @@ Implemented and verified:
   - `X25519MLKEM768` (`quantaegis-ml-kem` `MlKem768` + `x25519-dalek` `EphemeralSecret`, 64-byte raw concatenation, `start_and_complete`, `hybrid_component` classical reuse, FIPS 203 §7.2 key validation, low-order X25519 rejection, preserved ML-KEM implicit rejection).
   - `MLKEM768`, `MLKEM1024`, and classical `X25519`.
 - **TLS 1.3 & QUIC Symmetric Crypto (`hash`, `hkdf`, `aead`, `quic`)**:
-  - `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` (`aes-gcm` / `chacha20poly1305` with `zeroize` and zeroized static IVs).
+  - `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` (`aes-gcm` / `chacha20poly1305` with `zeroize` and zeroized per-record/per-packet nonces).
   - Direct RFC 2104/5869 HKDF over `sha2` (`zeroize` enabled) with `SecretBytes` PRK storage.
-  - **QUIC (M4, RFC 9001 v1 / RFC 9369 v2 / Multipath QUIC)**: packet protection (`encrypt_in_place*` / `decrypt_in_place*`), atomic header protection (AES-128/256-ECB and `ChaChaCore` supporting `counter == u32::MAX`), `QUIC_INITIAL_SUITE`, `TlsPolicy::for_quic()`, and `quic_{client,server}_config_*` helpers validated via `ClientConfig::check_quic` / `ServerConfig::quic_initial_suite`.
+  - **QUIC (RFC 9001 v1 / RFC 9369 v2 / Multipath QUIC)**: packet protection (`encrypt_in_place*` / `decrypt_in_place*`), atomic header protection (AES-128/256-ECB and `ChaChaCore` supporting `counter == u32::MAX`), `QUIC_INITIAL_SUITE`, `TlsPolicy::for_quic()`, in-handshake 256-bit offer enforcement, `verify_quic_connection_policy`, and `quic_{client,server}_config_*` helpers.
 - **Post-Quantum & Classical Authentication (`signature`, `key_provider`)**:
   - **ML-DSA-44 / ML-DSA-65 / ML-DSA-87** (NIST FIPS 204, `quantaegis-ml-dsa`, `draft-ietf-tls-mldsa`) with `sign_into_with_workspace` and strict RFC 9881 + RFC 5958 §2 PKCS#8 decoding (`seed`, `expandedKey`, `both`, v2 pairwise consistency check).
   - **Ed25519** (strict RFC 8032 canonical public key + `verify_strict`), **ECDSA P-256**, and **ECDSA P-384** (hedged OS-CSPRNG signing) with `SigningKey::public_key()` SPKI consistency validation.
   - **`PqcOnlyKeyProvider`** and **`PQC_ONLY_SUPPORTED_ALGORITHMS`** enforcing Category 3+ ML-DSA (`ML-DSA-65` / `ML-DSA-87`) end to end under `PqcStrict` / `CertificatePolicy::PostQuantumOnly`.
-- **Isolated External Interop Suite (`interop/`)**:
-  - Bidirectional TLS 1.3 (`X25519MLKEM768` + classical & ML-DSA-65/87) and QUIC v1/v2 interop against reference `rustls` (`aws_lc_rs`), OpenSSL 3.6+/4.x, and Go 1.27+ (`crypto/tls`).
-
-Not yet implemented (planned milestones):
-- Public-PKI RSA-PSS / RSA-PKCS#1 verification evaluation
-- Additional hybrid groups (`SecP256r1MLKEM768`, `SecP384r1MLKEM1024`)
-- Continuous fuzzing, constant-time/zeroization audits, benchmarks, and crates.io publication (M5)
+- **Fuzzing, Benchmarks, Examples & Isolated Interop (`fuzz/`, `benches/`, `examples/`, `interop/`)**:
+  - 4 `cargo-fuzz` targets (`kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, `quic_hp_and_aead`) + deterministic cross-platform `tests/fuzz_smoke.rs`.
+  - Isolated Criterion benchmark suite (`benches/`) comparing `quantaegis-rustls` vs `rustls` (`aws_lc_rs`) on identical KX, handshakes, and QUIC AEAD workloads.
+  - Runnable end-to-end TCP TLS 1.3 & QUIC v1 example CLI (`cargo run --example pqc_tls_demo`).
+  - Bidirectional TLS 1.3 and QUIC v1/v2 interop against reference `rustls` (`aws_lc_rs`), OpenSSL 3.6+/4.x, and Go 1.27+ (`crypto/tls`).
 
 ## Verification Commands
 
@@ -43,9 +41,17 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-targets --all-features --locked
 cargo doc --all-features --locked --no-deps
+cargo run --example pqc_tls_demo --locked
 cargo tree --locked --all-features -e features
+
 # Isolated external interop suite (requires Go 1.24+ and OpenSSL 3.5+):
 cargo test --manifest-path interop/Cargo.toml --all-targets --locked
+
+# Isolated Criterion benchmarks (Policy B vs reference rustls aws_lc_rs):
+cargo bench --manifest-path benches/Cargo.toml --bench tls_and_quic --locked -- --quick
+
+# LibFuzzer continuous fuzzing (Linux/macOS with cargo-fuzz + nightly):
+cargo +nightly fuzz run --fuzz-dir fuzz kx_shares
 ```
 
 ## License

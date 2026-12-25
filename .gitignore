@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /interop/target/
+/benches/target/
 **/*.rs.bk
 
 # Lockfile policy:
