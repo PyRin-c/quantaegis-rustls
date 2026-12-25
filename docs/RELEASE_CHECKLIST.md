@@ -6,11 +6,11 @@
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc --all-features --locked --no-deps`.
 - [x] Root test suite (unit + RFC 10024 KX + TLS 1.3 + ML-DSA/mTLS + QUIC RFC 9001/9369 + RSA WebPKI verify + deterministic fuzz smoke) passing 100% under `--locked`.
 - [x] Runnable example `cargo run --example pqc_tls_demo --locked` verified end to end.
-- [x] Policy B supply-chain gate clean across all targets (`cargo tree --locked --all-features --target all -e features`): 0 forbidden crates (`openssl*`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, `sha1`, `num-bigint-dig`), 0 `hazmat`/`sha1` features, 0 duplicate crate versions in the resolved dependency graph (`cargo tree --locked --target all -d`).
+- [x] Pure-Rust supply-chain gate clean across all targets (`cargo tree --locked --all-features --target all -e features`): 0 forbidden crates (`openssl*`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, `sha1`, `num-bigint-dig`), 0 `hazmat`/`sha1` features, 0 duplicate crate versions in the resolved dependency graph (`cargo tree --locked --target all -d`).
 - [x] Isolated `interop/` suite passing against `rustls (aws_lc_rs)`, Go 1.25+, OpenSSL 3.5+/4.x, and real UDP `quinn`.
 - [x] Isolated `benches/` Criterion comparison verified (`--bench tls_and_quic --locked -- --quick`).
 - [x] Isolated `fuzz/` workspace locked (`fuzz/Cargo.lock`) and formatted.
-- [x] Internal Carbon security reviews (M0–M5+ and Pre-Public Self-Audit) completed with 0 Critical / 0 High open findings.
+- [x] Internal adversarial security reviews completed with 0 Critical / 0 High open findings.
 - [x] `docs/AUDIT_SCOPE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `README.md` truthfully state pre-`1.0.0` / audit-not-completed / non-FIPS status.
 
 ## 2. GitHub Repository Publication & CI Verification (Next Action)

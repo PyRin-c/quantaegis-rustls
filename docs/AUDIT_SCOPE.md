@@ -6,7 +6,7 @@
 ## 1. Crate & Architecture Summary
 
 - **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.0`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-1.0 alpha preview)
-- **Strategy**: Policy **B** (Pure-Rust standalone `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives + audited Pure-Rust dependencies; zero OpenSSL / AWS-LC / `ring` linkage; `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`).
+- **Architecture**: Standalone Pure-Rust `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives + audited Pure-Rust dependencies; zero OpenSSL / AWS-LC / `ring` / `sha1` linkage; `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`.
 - **Isolated Excluded Workspaces** (never linked into standard builds):
   - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.25+, and `quinn`.
   - `benches/` — Apples-to-apples Criterion benchmarks against `rustls (aws_lc_rs)`.
@@ -40,14 +40,15 @@
 | QUIC header protection keys, `ChaChaCore` state, keystream blocks & 5-byte masks | `aes` / `chacha20` (`zeroize`), `SecretBytes<32>`, `SecretBytes<5>`, explicit `.zeroize()` on 16/64 B blocks | Zeroized on drop |
 | ML-DSA / Ed25519 / ECDSA signing keys & PKCS#8 parse intermediates | `Arc<SigningKey>`, `SecretBytes`, `zeroize` on crate types | Zeroized on drop |
 
-## 4. Internal Adversarial Review History (Carbon)
+## 4. Internal Adversarial Review History
 
-| Milestone Scope | Verdict | Findings Resolved | Fix Commit |
+| Scope | Verdict | Findings Resolved | Fix Commit |
 | :--- | :--- | :--- | :--- |
-| M0–M1 (Foundation & RFC 10024 KX) | CONDITIONAL GO | 0 C / 0 H / 3 M / 5 L | `3afe90e` |
-| M2–M3 (TLS 1.3 Provider, ML-DSA, RFC 9881, `PqcStrict`) | CONDITIONAL GO | 0 C / 2 H / 3 M / 5 L | `e0f9d54` |
-| M4 (QUIC RFC 9001 / RFC 9369 / Multipath) | CONDITIONAL GO | 0 C / 2 H / 3 M / 2 L | `c33776d` |
-| M5+ (Fuzzing, Benches, `ecdh.rs`, NIST Hybrids, `quinn`, RSA eval) | CONDITIONAL GO | 0 C / 1 H / 4 M / 4 L | `9e6a1e0` |
+| Foundation & RFC 10024 Key Exchange | CONDITIONAL GO | 0 C / 0 H / 3 M / 5 L | `3afe90e` |
+| TLS 1.3 Provider, ML-DSA, RFC 9881, `PqcStrict` | CONDITIONAL GO | 0 C / 2 H / 3 M / 5 L | `e0f9d54` |
+| QUIC (RFC 9001 / RFC 9369 / Multipath) | CONDITIONAL GO | 0 C / 2 H / 3 M / 2 L | `c33776d` |
+| Fuzzing, Benchmarks, ECDH Hybrids, `quinn`, RSA Evaluation | CONDITIONAL GO | 0 C / 1 H / 4 M / 4 L | `9e6a1e0` |
+| Pre-Public Self-Audit (RSA, ECDSA, Provider Policy, CI) | CONDITIONAL READY | 0 C / 0 H / 5 M / 6 L | `38733f6` |
 
 ## 5. Known Limitations & Explicit Non-Goals for Auditors
 

@@ -1,27 +1,27 @@
-# ADR 0001: Architecture and Provider Strategy (B → A → C)
+# ADR 0001: Standalone Pure-Rust Provider Architecture
 
 - Date: 2026-12-25
-- Status: Accepted (M0 baseline)
+- Status: Accepted
 
 ## Context
 
-We are building `quantaegis-rustls`, a standalone cryptographic provider for `rustls` (`0.23.x`) centered on QuantAegis Post-Quantum Cryptography (`v0.3.0`).
+`quantaegis-rustls` provides a post-quantum cryptographic provider for `rustls` (`0.23.x`) centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (`ML-KEM` and `ML-DSA`).
 
 ## Decisions
 
 1. **Independent Repository**:
-   - `quantaegis-rustls` lives in its own repository rather than inside the core QuantAegis lockstep workspace.
-   - This prevents TLS-specific dependencies (`rustls`, `rustls-webpki` under ISC, classical curve/PKI crates) from expanding QuantAegis's core `Cargo.lock` and `THIRD_PARTY_NOTICES.txt`, avoids lockstep version coupling with Python/Wasm/C ABI releases, and prevents workspace feature unification from activating `quantaegis-ml-kem/hazmat` (which `quantaegis-hybrid` and `quantaegis-sdk` enable internally).
-2. **Priority Order B → A → C**:
-   - **B (Primary)**: Standalone Pure-Rust `CryptoProvider` built on QuantAegis Layer 1 crates (`quantaegis-core`, `quantaegis-ml-kem`, `quantaegis-ml-dsa`) plus audited Pure-Rust crates (`x25519-dalek`, `ed25519-dalek`, `aes-gcm`, `chacha20poly1305`, `sha2`, `hmac`, `hkdf`, `getrandom`, etc.).
-   - **A (Diagnostics / Comparison Only)**: Isolated in an excluded test crate when needed; forbidden in standard builds and never used as an implicit fallback.
-   - **C (Long-Term Optional In-Housing)**: Only adopted via separate ADRs when clear security, audit-boundary, or performance benefits are demonstrated.
-3. **Rustls Baseline (`0.23.49`)**:
-   - Target `rustls >= 0.23.49` with `default-features = false` (no `aws-lc-rs`, no `ring`, no `tls12` in initial milestones).
-   - Never mutate process-global default providers (`CryptoProvider::install_default`); prefer explicit `builder_with_provider(...)` and `ClientConfig::kx_selector`.
-4. **RFC 10024 vs. X-Wing**:
-   - `X25519MLKEM768` MUST implement RFC 10024 wire layout (`1,216 B` client share, `1,120 B` server share, `64 B` concatenated shared secret `mlkem_ss || x25519_ss`).
-   - QuantAegis's generic `X-Wing` combiner MUST NOT be used for TLS `X25519MLKEM768`.
-5. **Supply-Chain Guardrails**:
+   - `quantaegis-rustls` lives in its own repository rather than inside the core QuantAegis workspace.
+   - This keeps TLS-specific dependencies (`rustls`, `rustls-webpki`, classical PKI crates) out of QuantAegis's core lockfile and notices, avoids lockstep version coupling with Python/WebAssembly/C ABI releases, and prevents Cargo workspace feature unification from enabling `quantaegis-ml-kem/hazmat` (used internally by `quantaegis-hybrid` and `quantaegis-sdk`).
+2. **Standalone Pure-Rust Provider**:
+   - Standard builds combine QuantAegis Layer 1 PQC primitives (`quantaegis-core`, `quantaegis-ml-kem`, `quantaegis-ml-dsa`) with audited Pure-Rust crates (`x25519-dalek`, `ed25519-dalek`, `p256`, `p384`, `rsa` verification-only, `aes-gcm`, `chacha20poly1305`, `sha2`, `getrandom`).
+   - Native C cryptographic backends (`openssl*`, `ring`, `aws-lc-*`) are forbidden in standard builds and tests.
+   - Differential external interoperability tests, benchmarks against reference `rustls` (`aws_lc_rs`), and LibFuzzer harnesses live in isolated excluded workspaces (`interop/`, `benches/`, `fuzz/`).
+3. **Explicit Provider Configuration (`rustls 0.23.x`)**:
+   - Target `rustls 0.23.49` with `default-features = false` (TLS 1.3 and QUIC only; no TLS 1.2).
+   - Never mutate process-global default providers (`CryptoProvider::install_default`); provide explicit `TlsPolicy`-driven config builders and `PolicyKeyShareSelector`.
+4. **RFC 10024 Hybrid Wire Fidelity**:
+   - Hybrid TLS 1.3 key exchanges follow RFC 10024 raw concatenation (`X25519MLKEM768` = `ML-KEM-768 || X25519` [64 B], `SECP256R1MLKEM768` = `secp256r1 || ML-KEM-768` [64 B], `SECP384R1MLKEM1024` = `secp384r1 || ML-KEM-1024` [80 B]).
+   - QuantAegis's generic `X-Wing` combiner is never substituted for TLS `X25519MLKEM768`.
+5. **Supply-Chain & Memory-Safety Guardrails**:
    - Enforce `#![forbid(unsafe_code)]` and `clippy::{unwrap_used, expect_used, panic} = "deny"`.
-   - Enforce `deny.toml` and CI `cargo tree -e features` checks to reject `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, `aws-lc-fips-sys`, and `quantaegis-*/hazmat`.
+   - Enforce `deny.toml` and CI `cargo tree --target all -e features` checks rejecting native C crypto backends, `sha1`, `num-bigint-dig`, `quantaegis-*/hazmat`, and `rsa/hazmat`.

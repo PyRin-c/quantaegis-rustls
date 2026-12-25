@@ -1,18 +1,18 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Stage 3 (`pre-audit`) — Pre-`1.0.0`, external audit not completed.**
-//! > Standalone TLS 1.3 & QUIC (RFC 9001 / RFC 9369) handshakes with RFC 10024 hybrids
+//! > **Maturity: Pre-`1.0.0` (`0.1.0-alpha.0`, pre-audit) — external cryptographic audit not yet
+//! > completed.**
+//! > Implements standalone TLS 1.3 & QUIC (RFC 9001 / RFC 9369 / Multipath) with RFC 10024 hybrids
 //! > (`X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`), pure `MLKEM768` / `MLKEM1024`,
 //! > classical `X25519` / `SECP256R1` / `SECP384R1`, FIPS 204 ML-DSA-44/65/87 authentication
 //! > (RFC 9881 PKCS#8 + WebPKI), classical Ed25519 / ECDSA authentication, verification-only
-//! > Public WebPKI RSA (`2048..=8192` bits under `AllowClassical`), mTLS, and `PqcStrict`
-//! > are implemented.
+//! > Public WebPKI RSA (`2048..=8192` bits under `AllowClassical`), mTLS, and `PqcStrict`.
 //!
 //! # Security & Engineering Invariants
 //! - `#![forbid(unsafe_code)]` across the entire crate.
-//! - Policy **B** default: built on `QuantAegis` Layer 1 PQC primitives and audited Pure-Rust
-//!   dependencies without requiring OpenSSL, AWS-LC, or `ring`.
-//! - `quantaegis-*/hazmat` features are never enabled in standard builds.
+//! - Pure-Rust standalone provider built on `QuantAegis` Layer 1 PQC primitives and audited
+//!   Pure-Rust dependencies without requiring OpenSSL, AWS-LC, or `ring`.
+//! - `quantaegis-*/hazmat`, `rsa/hazmat`, and `sha1` features are never enabled in standard builds.
 //! - Explicit TLS 1.3 / QUIC policy profiles with fail-closed validation and no implicit downgrades.
 
 #![forbid(unsafe_code)]

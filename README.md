@@ -5,60 +5,166 @@
 [![Docs.rs](https://docs.rs/quantaegis-rustls/badge.svg)](https://docs.rs/quantaegis-rustls)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Status: Stage 3 (`pre-audit`) — Pre-`1.0.0`, external audit not completed.**
-> An independent third-party cryptographic audit has not been completed. See [SECURITY.md](SECURITY.md), [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md), and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) for current maturity, traceability, and release gates.
+A **Pure-Rust**, `#![forbid(unsafe_code)]` cryptographic provider for [`rustls`](https://github.com/rustls/rustls) (`0.23.x`) centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (**ML-KEM** / **ML-DSA**), with full **TLS 1.3** and **QUIC** (RFC 9001 / RFC 9369 / Multipath) support and **zero native C cryptographic dependencies** (no OpenSSL, AWS-LC, or `ring`).
 
-`quantaegis-rustls` is an independent, Pure-Rust `rustls` (`0.23.x`) cryptographic provider centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (`ML-KEM` / `ML-DSA`).
+> **Pre-`1.0.0` Status (`0.1.0-alpha.0`)**
+> An independent third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP validation is claimed. Review [SECURITY.md](SECURITY.md) and [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) before evaluating in sensitive environments.
 
-## Development Strategy: B → A → C
+---
 
-1. **B (Primary target)**: Build a standalone Pure-Rust `rustls::crypto::CryptoProvider` using QuantAegis Layer 1 primitives (`quantaegis-core`, `quantaegis-ml-kem`, `quantaegis-ml-dsa`) together with audited Pure-Rust crates for classical crypto, AEAD, hash/HKDF, and OS CSPRNG. Standard builds do **not** require OpenSSL, AWS-LC, or `ring`.
-2. **A (Isolated comparison / diagnostics only)**: Differential interop and apples-to-apples benchmarks against reference `rustls` (`aws_lc_rs`) live in isolated excluded workspaces (`interop/`, `benches/`) — never in standard builds and never as an implicit fallback.
-3. **C (Selective long-term in-housing)**: Consider replacing external pure-Rust primitives with QuantAegis implementations only when justified by a dedicated ADR, specification vectors, constant-time evidence, and audit plan.
+## Highlights
 
-## Current Milestone (Stage 3: Pre-Audit & Release Readiness)
+- **100% Pure Safe Rust**: `#![forbid(unsafe_code)]` across the crate, with `unwrap_used`, `expect_used`, and `panic` denied by Clippy. Zero OpenSSL, AWS-LC, `ring`, `sha1`, or `hazmat` dependencies in standard builds.
+- **Post-Quantum & Hybrid Key Exchange (RFC 10024 / FIPS 203)**:
+  - Hybrids: `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`
+  - Pure PQ: `MLKEM1024`, `MLKEM768`
+  - Classical: `X25519`, `SECP256R1`, `SECP384R1`
+- **Post-Quantum & Public WebPKI Authentication (FIPS 204 / RFC 9881)**:
+  - `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` signing & WebPKI verification (RFC 9881 PKCS#8 v1/v2 `seed`, `expandedKey`, and `both`)
+  - `Ed25519`, `ECDSA P-256`, `ECDSA P-384` signing & verification
+  - **Verification-only Public WebPKI RSA** (`RSA-PSS` SHA-256/384/512 for TLS 1.3 `CertificateVerify`, `RSA-PKCS#1 v1.5` for X.509 chains, `2048..=8192`-bit keys; RSA private-key loading/signing is intentionally forbidden)
+- **Explicit Fail-Closed Security Policies**:
+  - `TlsPolicy::compatible()`, `TlsPolicy::hybrid_required()`, `TlsPolicy::pqc_strict()`, and `.for_quic()` opt-in
+  - Disallowed algorithms are omitted from the `CryptoProvider` itself—no silent downgrades
+- **QUIC Ready (RFC 9001 v1, RFC 9369 v2, Multipath QUIC)**:
+  - Packet AEAD, atomic AES-ECB / `ChaCha20` (supporting wire `counter == u32::MAX`) header protection, `QUIC_INITIAL_SUITE`, and server-side in-handshake 256-bit suite enforcement
+- **Verified Interoperability**:
+  - Tested bidirectionally against reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, Go 1.25+ (`crypto/tls`), and real UDP `quinn` sockets
 
-Implemented and verified:
-- **Policy-B Standalone Provider (`provider`, `provider_with_policy`, `capabilities`)**:
-  - Zero `openssl`, `openssl-sys`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, or `quantaegis-*/hazmat` in standard builds and tests.
-  - `#![forbid(unsafe_code)]`, `unwrap_used`/`expect_used`/`panic` denied by Clippy.
-- **Key Exchange (`kx`, RFC 10024 / FIPS 203 / RFC 7748 / RFC 8446)**:
-  - `X25519MLKEM768` (`ML-KEM-768 || X25519`), `SECP256R1MLKEM768` (`secp256r1 || ML-KEM-768`), and `SECP384R1MLKEM1024` (`secp384r1 || ML-KEM-1024`) with `start_and_complete`, `hybrid_component` classical reuse, FIPS 203 §7.2 key validation, low-order X25519 rejection, strict uncompressed SEC1 P-256/P-384 validation, and preserved ML-KEM implicit rejection.
-  - Pure PQ `MLKEM768`, `MLKEM1024`, and classical `X25519`, `SECP256R1`, `SECP384R1`.
-- **TLS 1.3 & QUIC Symmetric Crypto (`hash`, `hkdf`, `aead`, `quic`)**:
-  - `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` (`aes-gcm` / `chacha20poly1305` with `zeroize` and zeroized per-record/per-packet nonces).
-  - Direct RFC 2104/5869 HKDF over `sha2` (`zeroize` enabled) with `SecretBytes` PRK storage.
-  - **QUIC (RFC 9001 v1 / RFC 9369 v2 / Multipath QUIC)**: packet protection (`encrypt_in_place*` / `decrypt_in_place*`), atomic header protection (AES-128/256-ECB and `ChaChaCore` supporting `counter == u32::MAX`), `QUIC_INITIAL_SUITE`, `TlsPolicy::for_quic()`, in-handshake 256-bit offer enforcement, `verify_quic_connection_policy`, and `quic_{client,server}_config_*` helpers.
-- **Post-Quantum & Classical Authentication (`signature`, `key_provider`)**:
-  - **ML-DSA-44 / ML-DSA-65 / ML-DSA-87** (NIST FIPS 204, `quantaegis-ml-dsa`, `draft-ietf-tls-mldsa`) with `sign_into_with_workspace` and strict RFC 9881 + RFC 5958 §2 PKCS#8 decoding (`seed`, `expandedKey`, `both`, v2 pairwise consistency check).
-  - **Ed25519** (strict RFC 8032 canonical public key + `verify_strict`), **ECDSA P-256**, and **ECDSA P-384** (hedged OS-CSPRNG signing) with `SigningKey::public_key()` SPKI consistency validation.
-  - **Verification-only Public WebPKI RSA (`rsa 0.10.0`, zero `unsafe`, `RUSTSEC-2023-0071` patched)**: `RSA-PSS` (`SHA-256/384/512`, exact salt len) for TLS 1.3 `CertificateVerify` and `RSA-PKCS#1 v1.5` (`2048..=8192`-bit keys) for X.509 chains under `CertificatePolicy::AllowClassical` only; RSA private-key loading/signing is explicitly forbidden.
-  - **`PqcOnlyKeyProvider`** and **`PQC_ONLY_SUPPORTED_ALGORITHMS`** enforcing Category 3+ ML-DSA (`ML-DSA-65` / `ML-DSA-87`) end to end under `PqcStrict` / `CertificatePolicy::PostQuantumOnly`.
-- **Fuzzing, Benchmarks, Examples & Isolated Interop (`fuzz/`, `benches/`, `examples/`, `interop/`)**:
-  - 4 `cargo-fuzz` targets (`kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, `quic_hp_and_aead`) + deterministic cross-platform `tests/fuzz_smoke.rs`.
-  - Isolated Criterion benchmark suite (`benches/`) comparing `quantaegis-rustls` vs `rustls` (`aws_lc_rs`) on identical KX, handshakes, and QUIC AEAD workloads.
-  - Runnable end-to-end TCP TLS 1.3 & QUIC v1 example CLI (`cargo run --example pqc_tls_demo`).
-  - Bidirectional TLS 1.3 and QUIC v1/v2 interop against reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, Go 1.25+ (`crypto/tls`), and real UDP `quinn`.
+---
 
-## Verification Commands
+## Installation
+
+Minimum Supported Rust Version (MSRV): **Rust 1.88** (Edition 2024).
+
+```toml
+[dependencies]
+quantaegis-rustls = "0.1.0-alpha.0"
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+```
+
+---
+
+## Quick Start
+
+### TLS 1.3 Client (Hybrid Key Exchange Required)
+
+```rust
+use std::sync::Arc;
+use quantaegis_rustls::{TlsPolicy, client_config_with_roots};
+use rustls::RootCertStore;
+
+fn build_client(roots: RootCertStore) -> Result<Arc<rustls::ClientConfig>, quantaegis_rustls::Error> {
+    // Requires RFC 10024 PQ/T hybrid key exchange (`X25519MLKEM768`, `SECP256R1MLKEM768`,
+    // `SECP384R1MLKEM1024`) and 256-bit AEAD suites, while verifying standard WebPKI certificates.
+    let config = client_config_with_roots(&TlsPolicy::hybrid_required(), roots)?;
+    Ok(Arc::new(config))
+}
+```
+
+### Full Post-Quantum TLS 1.3 (`PqcStrict`: ML-KEM + ML-DSA-65/87 Only)
+
+```rust
+use std::sync::Arc;
+use quantaegis_rustls::{TlsPolicy, server_config_with_single_cert};
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+
+fn build_pqc_server(
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<Arc<rustls::ServerConfig>, quantaegis_rustls::Error> {
+    // Rejects all classical key exchanges, classical certificates, AES-128-GCM, 0-RTT, and ML-DSA-44.
+    let config = server_config_with_single_cert(&TlsPolicy::pqc_strict(), cert_chain, key_der)?;
+    Ok(Arc::new(config))
+}
+```
+
+### QUIC Server & Client (`TlsPolicy::for_quic()`)
+
+```rust
+use std::sync::Arc;
+use quantaegis_rustls::{TlsPolicy, quic_client_config_with_roots, quic_server_config_with_single_cert};
+use rustls::RootCertStore;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+
+fn build_quic_configs(
+    roots: RootCertStore,
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<(Arc<rustls::ClientConfig>, Arc<rustls::ServerConfig>), quantaegis_rustls::Error> {
+    let policy = TlsPolicy::pqc_strict().for_quic();
+
+    let mut client = quic_client_config_with_roots(&policy, roots)?;
+    client.alpn_protocols = vec![b"h3".to_vec()];
+
+    let mut server = quic_server_config_with_single_cert(&policy, cert_chain, key_der)?;
+    server.alpn_protocols = vec![b"h3".to_vec()];
+
+    Ok((Arc::new(client), Arc::new(server)))
+}
+```
+
+Run the self-contained loopback TCP TLS 1.3 & QUIC v1 demo:
 
 ```sh
+cargo run --example pqc_tls_demo
+```
+
+---
+
+## Security Policy Profiles
+
+Inspect the exact effective algorithms of any policy at runtime with `quantaegis_rustls::capabilities(&policy)`:
+
+| Profile | Key Exchange Groups | Cipher Suites (TCP-TLS) | Certificates / Auth | Resumption & 0-RTT |
+| :--- | :--- | :--- | :--- | :--- |
+| `TlsPolicy::compatible()` | `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`, `X25519`, `SECP256R1`, `SECP384R1` | `AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM` | ML-DSA-65/87/44, Ed25519, ECDSA P-256/384, WebPKI RSA verify | Resumption allowed (0-RTT disabled) |
+| `TlsPolicy::hybrid_required()` | `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024` | `AES-256-GCM`, `ChaCha20-Poly1305` | Same as `Compatible` (configurable via `.with_certificates(...)`) | Disabled |
+| `TlsPolicy::pqc_strict()` | `X25519MLKEM768`, `SECP384R1MLKEM1024`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768` | `AES-256-GCM`, `ChaCha20-Poly1305` | **Category 3+ PQ only** (`ML-DSA-65`, `ML-DSA-87`) | Disabled |
+| `*.for_quic()` | Same as base profile | Adds RFC 9001 §5.2 Initial `AES-128-GCM` at lowest priority; servers reject AES-128-only `ClientHello`s in-handshake | Same as base profile | Same as base profile |
+
+---
+
+## Supported Algorithms & Standards
+
+| Category | Algorithms | Standards |
+| :--- | :--- | :--- |
+| **Key Exchange** | `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`, `MLKEM1024`, `MLKEM768`, `X25519`, `SECP256R1`, `SECP384R1` | RFC 10024, NIST FIPS 203, RFC 7748, RFC 8446 §4.2.8.2 |
+| **Signatures (Sign + Verify)** | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `Ed25519`, `ECDSA P-256`, `ECDSA P-384` | NIST FIPS 204, RFC 9881, RFC 8032, FIPS 186-5 |
+| **Signatures (Verify Only)** | `RSA-PSS` (`SHA-256/384/512`), `RSA-PKCS#1 v1.5` (`SHA-256/384/512`, X.509 chains only, `2048..=8192` bits) | RFC 8017, RFC 4055, RFC 8446 §4.2.3 |
+| **TLS 1.3 & QUIC AEAD** | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` | RFC 8446 / 9846, RFC 9001, RFC 9369, Multipath QUIC |
+| **Hash & KDF** | `SHA-256`, `SHA-384`, zeroizing `HKDF-SHA256` / `HKDF-SHA384` | FIPS 180-4, RFC 2104, RFC 5869 |
+
+---
+
+## Development, Interop & Benchmarking
+
+The root crate has zero native C crypto dependencies. Differential external interoperability tests, Criterion benchmarks, and `cargo-fuzz` targets live in separate isolated workspaces (`interop/`, `benches/`, `fuzz/`):
+
+```sh
+# Standard Pure-Rust build, lint, tests, docs, and example
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-targets --all-features --locked
 cargo doc --all-features --locked --no-deps
 cargo run --example pqc_tls_demo --locked
-cargo tree --locked --all-features -e features
 
-# Isolated external interop suite (requires Go 1.25+ and OpenSSL 3.5+):
+# Isolated external interop suite (rustls aws_lc_rs, quinn, Go 1.25+, OpenSSL 3.5+)
 cargo test --manifest-path interop/Cargo.toml --all-targets --locked
 
-# Isolated Criterion benchmarks (Policy B vs reference rustls aws_lc_rs):
+# Isolated Criterion benchmarks (quantaegis-rustls vs reference rustls aws_lc_rs)
 cargo bench --manifest-path benches/Cargo.toml --bench tls_and_quic --locked -- --quick
 
-# LibFuzzer continuous fuzzing (Linux/macOS with cargo-fuzz + nightly):
+# LibFuzzer continuous fuzzing (Linux/macOS with nightly + cargo-fuzz)
 cargo +nightly fuzz run --fuzz-dir fuzz kx_shares
 ```
+
+## Documentation & Security
+
+- [SECURITY.md](SECURITY.md) — Maturity status, security invariants, and private vulnerability reporting
+- [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) — External audit scope, RFC traceability matrix, and zeroization inventory
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Contributor guidelines and supply-chain verification rules
+- [CHANGELOG.md](CHANGELOG.md) — Release history
 
 ## License
 
