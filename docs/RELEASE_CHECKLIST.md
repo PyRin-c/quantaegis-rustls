@@ -44,4 +44,4 @@ gh api -X PUT repos/PyRin-c/quantaegis-rustls/private-vulnerability-reporting
 - [ ] Constant-time regression suite (`dudect` / `ctgrind` on Linux) executed and archived with audit artifacts.
 - [ ] Public API frozen (`v0.1.0-rc.1` / `v1.0.0-rc.1`) and handed off to independent cryptographic auditors with `docs/AUDIT_SCOPE.md`.
 - [ ] All Critical and High third-party audit findings resolved and re-verified; audit report linked from `SECURITY.md`.
-- [ ] Update `Cargo.toml` (`publish = true`), tag release, generate CycloneDX/SPDX SBOM, and publish to `crates.io`.
+- [ ] Bump version to `1.0.0`, tag `v1.0.0`, generate CycloneDX/SPDX SBOM, and publish via `.github/workflows/release.yml` (crates.io OIDC Trusted Publishing).

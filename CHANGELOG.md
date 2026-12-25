@@ -2,11 +2,11 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`publish = false`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.0`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
 
-## [Unreleased] — M0–M5
+## [0.1.0-alpha.0] - 2026-12-26 (M0–M5+ / Stage 3 `pre-audit` Preview)
 
 ### Added
 - **M0 (Foundation & Policy B Supply-Chain Gates)**:
