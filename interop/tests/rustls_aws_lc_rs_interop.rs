@@ -13,7 +13,7 @@ use quantaegis_rustls::{
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ECDSA_P256_SHA256,
-    PKCS_ECDSA_P384_SHA384, PKCS_ED25519, SignatureAlgorithm,
+    PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_RSA_SHA256, SignatureAlgorithm,
 };
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs};
 use rustls::{
@@ -490,4 +490,55 @@ fn bidirectional_secp256r1mlkem768_and_secp384r1mlkem1024_interop_with_aws_lc_rs
         );
         verify_bidirectional_stream(&mut client, &mut server, payload);
     }
+}
+
+#[test]
+fn quantaegis_client_verifies_aws_lc_rs_rsa_server_and_pqc_strict_rejects_it() {
+    // Public WebPKI scenario: RSA-2048 server cert signed by an RSA CA (PKCS#1 v1.5 in X.509 +
+    // RSA-PSS in TLS 1.3 CertificateVerify) negotiated with X25519MLKEM768.
+    let rsa_pki = make_pki(&PKCS_RSA_SHA256, "Public WebPKI RSA CA", "localhost");
+    let aws_server_cfg = Arc::new(
+        ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("tls13")
+            .with_no_client_auth()
+            .with_single_cert(rsa_pki.chain, rsa_pki.key)
+            .expect("aws rsa server"),
+    );
+
+    // 1. HybridRequired (AllowClassical) client MUST verify RSA chain + RSA-PSS CertificateVerify.
+    let qa_hybrid_cli = Arc::new(
+        client_config_with_roots(&TlsPolicy::hybrid_required(), rsa_pki.roots.clone())
+            .expect("qa hybrid client"),
+    );
+    let mut client = ClientConnection::new(
+        qa_hybrid_cli,
+        ServerName::try_from("localhost").expect("dns"),
+    )
+    .expect("cli");
+    let mut server = ServerConnection::new(Arc::clone(&aws_server_cfg)).expect("srv");
+    run_handshake(&mut client, &mut server).expect("QA HybridRequired -> RSA server must succeed");
+    assert_eq!(
+        client
+            .negotiated_key_exchange_group()
+            .map(SupportedKxGroup::name),
+        Some(NamedGroup::X25519MLKEM768)
+    );
+    verify_bidirectional_stream(&mut client, &mut server, b"public-webpki-rsa-verified");
+
+    // 2. PqcStrict (PostQuantumOnly) client MUST reject the RSA server fail-closed.
+    let qa_strict_cli = Arc::new(
+        client_config_with_roots(&TlsPolicy::pqc_strict(), rsa_pki.roots)
+            .expect("qa strict client"),
+    );
+    let mut strict_client = ClientConnection::new(
+        qa_strict_cli,
+        ServerName::try_from("localhost").expect("dns"),
+    )
+    .expect("strict cli");
+    let mut server2 = ServerConnection::new(aws_server_cfg).expect("srv2");
+    assert!(
+        run_handshake(&mut strict_client, &mut server2).is_err(),
+        "PqcStrict client MUST reject RSA server"
+    );
 }

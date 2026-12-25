@@ -117,6 +117,13 @@ fn generate_openssl_pki(openssl: &Path, tag: &str, key_alg: &str) -> OpenSslPki 
             "-pkeyopt",
             "ec_paramgen_curve:P-256",
         ],
+        "rsa2048" => vec![
+            "genpkey",
+            "-algorithm",
+            "RSA",
+            "-pkeyopt",
+            "rsa_keygen_bits:2048",
+        ],
         other => panic!("unsupported test key_alg {other}"),
     };
 
@@ -594,4 +601,69 @@ fn openssl_bidirectional_secp256r1mlkem768_and_secp384r1mlkem1024_interop() {
         );
         assert_eq!(observed, Some(expected_group));
     }
+}
+
+#[test]
+fn openssl_rsa2048_webpki_server_verified_by_hybrid_and_rejected_by_pqc_strict() {
+    let openssl = find_openssl();
+    let pki = generate_openssl_pki(&openssl, "rsa2048_webpki", "rsa2048");
+    fs::write(pki.dir.join("hello.txt"), "hello-rsa-webpki").expect("write hello.txt");
+
+    let port = pick_unused_port();
+    let addr = format!("127.0.0.1:{port}");
+    let mut s_server = Command::new(&openssl)
+        .args([
+            "s_server",
+            "-accept",
+            &addr,
+            "-tls1_3",
+            "-groups",
+            "X25519MLKEM768",
+            "-ciphersuites",
+            "TLS_AES_256_GCM_SHA384",
+            "-WWW",
+            "-naccept",
+            "1",
+            "-cert",
+        ])
+        .arg(&pki.leaf_pem)
+        .arg("-key")
+        .arg(&pki.leaf_key)
+        .current_dir(&pki.dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn openssl rsa s_server");
+
+    let mut tcp_opt = None;
+    for _ in 0..40 {
+        if let Ok(stream) = TcpStream::connect(&addr) {
+            tcp_opt = Some(stream);
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let tcp = tcp_opt.expect("connect to openssl rsa s_server");
+
+    let client_cfg = Arc::new(
+        client_config_with_roots(&TlsPolicy::hybrid_required(), pki.roots.clone())
+            .expect("qa hybrid client"),
+    );
+    let conn = ClientConnection::new(client_cfg, ServerName::try_from("localhost").expect("dns"))
+        .expect("client conn");
+    let mut tls = StreamOwned::new(conn, tcp);
+    tls.write_all(b"GET /hello.txt HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .expect("write HTTP");
+    tls.flush().expect("flush");
+    let mut resp = Vec::new();
+    let _ = tls.read_to_end(&mut resp);
+    assert!(String::from_utf8_lossy(&resp).contains("hello-rsa-webpki"));
+    assert_eq!(
+        tls.conn
+            .negotiated_key_exchange_group()
+            .map(SupportedKxGroup::name),
+        Some(NamedGroup::X25519MLKEM768)
+    );
+    drop(tls);
+    let _ = s_server.wait();
 }

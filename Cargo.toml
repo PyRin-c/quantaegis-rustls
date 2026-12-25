@@ -29,6 +29,7 @@ quantaegis-core = { version = "0.3.0", default-features = false, features = ["st
 quantaegis-ml-dsa = { version = "0.3.0", default-features = false, features = ["std"] }
 quantaegis-ml-kem = { version = "0.3.0", default-features = false, features = ["std"] }
 rand_core = { version = "0.10", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }

@@ -1,10 +1,12 @@
 //! Signature verification algorithms for `rustls-webpki` and TLS 1.3 `CertificateVerify`.
 //!
 //! Combines `QuantAegis` post-quantum ML-DSA (`ML-DSA-44/65/87`, NIST FIPS 204) with Pure-Rust
-//! classical verification (`Ed25519`, `ECDSA P-256 / P-384`), strictly filtered by [`TlsPolicy`].
+//! classical verification (`Ed25519`, `ECDSA P-256 / P-384`, and verification-only Public `WebPKI`
+//! `RSA-PSS` / `RSA-PKCS#1 v1.5` for `2048..=8192`-bit keys), strictly filtered by [`TlsPolicy`].
 
 pub mod classical;
 pub mod mldsa;
+pub mod rsa;
 
 use rustls::SignatureScheme;
 use rustls::crypto::WebPkiSupportedAlgorithms;
@@ -17,10 +19,18 @@ pub use classical::{
     ECDSA_P384_SHA384, ED25519,
 };
 pub use mldsa::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
+pub use rsa::{
+    RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+    RSA_PKCS1_2048_8192_SHA384, RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+    RSA_PKCS1_2048_8192_SHA512, RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS, RSA_PSS_2048_8192_SHA256,
+    RSA_PSS_2048_8192_SHA384, RSA_PSS_2048_8192_SHA512,
+};
 
 /// Combined PQC + classical `WebPkiSupportedAlgorithms` set (`CertificatePolicy::AllowClassical`).
 ///
-/// Prioritizes ML-DSA (`ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44`) before classical schemes.
+/// Prioritizes ML-DSA (`ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44`) before Ed25519, ECDSA, and
+/// verification-only Public `WebPKI` RSA (`RSA-PSS` for TLS 1.3 `CertificateVerify`; `RSA-PSS` and
+/// `RSA-PKCS#1 v1.5` for X.509 certificate chains per RFC 8446 §4.2.3).
 pub static ALL_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
     all: &[
         ML_DSA_65,
@@ -31,6 +41,15 @@ pub static ALL_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupported
         ECDSA_P256_SHA256,
         ECDSA_P256_SHA384,
         ECDSA_P384_SHA256,
+        RSA_PSS_2048_8192_SHA256,
+        RSA_PSS_2048_8192_SHA384,
+        RSA_PSS_2048_8192_SHA512,
+        RSA_PKCS1_2048_8192_SHA256,
+        RSA_PKCS1_2048_8192_SHA384,
+        RSA_PKCS1_2048_8192_SHA512,
+        RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+        RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+        RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
     ],
     mapping: &[
         (SignatureScheme::ML_DSA_65, &[ML_DSA_65]),
@@ -39,6 +58,9 @@ pub static ALL_SUPPORTED_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupported
         (SignatureScheme::ED25519, &[ED25519]),
         (SignatureScheme::ECDSA_NISTP384_SHA384, &[ECDSA_P384_SHA384]),
         (SignatureScheme::ECDSA_NISTP256_SHA256, &[ECDSA_P256_SHA256]),
+        (SignatureScheme::RSA_PSS_SHA256, &[RSA_PSS_2048_8192_SHA256]),
+        (SignatureScheme::RSA_PSS_SHA384, &[RSA_PSS_2048_8192_SHA384]),
+        (SignatureScheme::RSA_PSS_SHA512, &[RSA_PSS_2048_8192_SHA512]),
     ],
 };
 
