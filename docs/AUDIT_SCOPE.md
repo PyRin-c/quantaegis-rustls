@@ -5,7 +5,7 @@
 
 ## 1. Crate & Architecture Summary
 
-- **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.0`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-1.0 alpha preview)
+- **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.1`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-1.0 alpha preview)
 - **Architecture**: Standalone Pure-Rust `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives + audited Pure-Rust dependencies; zero OpenSSL / AWS-LC / `ring` / `sha1` linkage; `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`.
 - **Isolated Excluded Workspaces** (never linked into standard builds):
   - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.25+, and `quinn`.

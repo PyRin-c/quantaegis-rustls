@@ -2,7 +2,7 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity: Pre-`1.0.0` (`0.1.0-alpha.0`, Pre-Audit) — External Audit Not Completed**
+> **Current Maturity: Pre-`1.0.0` (`0.1.0-alpha.1`, Pre-Audit) — External Audit Not Completed**
 >
 > `quantaegis-rustls` has completed internal security reviews, cross-implementation interoperability
 > testing, deterministic & LibFuzzer fuzzing, and traceability documentation

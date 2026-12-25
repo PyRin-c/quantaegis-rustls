@@ -2,9 +2,15 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.0`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.1`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
+
+## [0.1.0-alpha.1] - 2026-12-26
+
+### Changed
+- Polished public-facing documentation (`README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `src/lib.rs`, `docs/AUDIT_SCOPE.md`, `docs/adr/0001-architecture-and-provider-strategy.md`) with installation instructions, Quick Start TLS 1.3 & QUIC examples, policy/algorithm tables, and crates.io/docs.rs badges, removing internal planning terminology.
+- Hardened `.github/workflows/release.yml` for idempotent crates.io OIDC Trusted Publishing and automatic GitHub Prerelease creation.
 
 ## [0.1.0-alpha.0] - 2026-12-26
 
