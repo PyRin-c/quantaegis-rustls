@@ -5,7 +5,7 @@ use core::fmt;
 /// Error returned by `quantaegis-rustls` operations and policy validation.
 ///
 /// Variants never embed raw secret material so `Display` and `Debug` outputs remain safe to log.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Error {
     /// Operating system CSPRNG failed to supply entropy.
@@ -23,6 +23,8 @@ pub enum Error {
     NonContributoryKeyExchange,
     /// Requested TLS security policy is empty, unsupported, or internally contradictory.
     InvalidPolicy(&'static str),
+    /// `rustls` rejected the TLS configuration (for example, invalid certificate/key pair).
+    TlsConfig(rustls::Error),
     /// Underlying cryptographic primitive reported a failure.
     CryptoFailure,
 }
@@ -42,12 +44,19 @@ impl fmt::Display for Error {
                 f.write_str("key exchange produced a non-contributory shared secret")
             }
             Self::InvalidPolicy(reason) => write!(f, "invalid TLS security policy: {reason}"),
+            Self::TlsConfig(err) => write!(f, "TLS configuration error: {err}"),
             Self::CryptoFailure => f.write_str("underlying cryptographic operation failed"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<rustls::Error> for Error {
+    fn from(err: rustls::Error) -> Self {
+        Self::TlsConfig(err)
+    }
+}
 
 impl From<quantaegis_core::Error> for Error {
     fn from(err: quantaegis_core::Error) -> Self {

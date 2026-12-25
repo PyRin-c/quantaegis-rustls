@@ -16,12 +16,26 @@ keywords = ["post-quantum", "rustls", "tls13", "ml-kem", "ml-dsa"]
 default = []
 
 [dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "pkcs8", "zeroize"] }
 getrandom = "0.4"
+hkdf = { version = "0.13", default-features = false }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "precomputed-tables", "std"] }
+pkcs8 = { version = "0.11", default-features = false }
 quantaegis-core = { version = "0.3.0", default-features = false, features = ["std"] }
 quantaegis-ml-kem = { version = "0.3.0", default-features = false, features = ["std"] }
 rand_core = { version = "0.10", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+sha2 = { version = "0.11", default-features = false }
 x25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+zeroize = "1"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

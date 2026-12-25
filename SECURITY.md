@@ -2,14 +2,14 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity Stage: Stage 0 (`design` / M1 key exchange complete) — Pre-`1.0.0`, External Audit Not Completed**
+> **Current Maturity Stage: Stage 1 (`experimental` / M2 standalone TLS 1.3 provider) — Pre-`1.0.0`, External Audit Not Completed**
 >
-> `quantaegis-rustls` is under initial development and is **not** ready for production deployment. Do not claim FIPS 140-3 certification or full post-quantum authentication based on this crate.
+> `quantaegis-rustls` is pre-`1.0.0` experimental software and is **not** ready for production deployment. Do not claim FIPS 140-3 certification or full post-quantum authentication based on this crate (M2 uses classical Ed25519 / ECDSA authentication alongside PQ/T hybrid key exchange).
 
 | Stage | Label | Meaning |
 | :--- | :--- | :--- |
-| **Stage 0** (Current) | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
-| **Stage 1** | `experimental` | Working TLS 1.3 provider passing RFC 10024 / TLS 1.3 interop against OpenSSL 3.5, Go, and reference rustls |
+| **Stage 0** | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
+| **Stage 1** (Current) | `experimental` | Standalone Pure-Rust TLS 1.3 provider (`X25519MLKEM768` + TLS 1.3 AEAD/HKDF + classical Ed25519/ECDSA auth); external interop (OpenSSL 3.5 / Go / reference rustls) in progress |
 | **Stage 2** | `hardened` | Negative testing, fuzzing, zeroization/constant-time verification, and ML-DSA auth complete |
 | **Stage 3** | `pre-audit` | API frozen, traceability complete, undergoing independent security audit |
 | **Stage 4** | `audited` | Independent cryptographic audit completed and critical/high findings resolved (`>= 1.0.0`) |

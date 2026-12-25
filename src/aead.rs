@@ -1,0 +1,305 @@
+//! Pure-Rust TLS 1.3 AEAD cipher suites (`AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM`).
+//!
+//! Backed by `aes-gcm` (`0.11`, `zeroize` enabled) and `chacha20poly1305` (`0.11`, `zeroize`
+//! enabled). Strictly follows RFC 8446 / RFC 9846 record framing and confidentiality limits.
+//! QUIC packet/header protection is deferred to M4 (`quic: None`).
+
+use aes_gcm::aead::{AeadInOut, KeyInit};
+use aes_gcm::{Aes128Gcm, Aes256Gcm};
+use chacha20poly1305::ChaCha20Poly1305;
+use rustls::crypto::CipherSuiteCommon;
+use rustls::crypto::cipher::{
+    AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, MessageDecrypter, MessageEncrypter,
+    Nonce, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload, Tls13AeadAlgorithm,
+    UnsupportedOperationError, make_tls13_aad,
+};
+use rustls::{
+    CipherSuite, ConnectionTrafficSecrets, ContentType, Error as RustlsError, ProtocolVersion,
+    SupportedCipherSuite, Tls13CipherSuite,
+};
+
+use crate::Error;
+use crate::hash::{SHA256, SHA384};
+use crate::hkdf::{HKDF_SHA256, HKDF_SHA384};
+use crate::policy::{CipherSuitePolicy, TlsPolicy};
+
+const TAG_LEN: usize = 16;
+
+/// TLS 1.3 `TLS_AES_256_GCM_SHA384` cipher suite (highest priority).
+pub static TLS13_AES_256_GCM_SHA384: SupportedCipherSuite =
+    SupportedCipherSuite::Tls13(&Tls13CipherSuite {
+        common: CipherSuiteCommon {
+            suite: CipherSuite::TLS13_AES_256_GCM_SHA384,
+            hash_provider: SHA384,
+            // RFC 8446 / draft-irtf-cfrg-aead-limits
+            confidentiality_limit: 1 << 24,
+        },
+        hkdf_provider: HKDF_SHA384,
+        aead_alg: &Aes256GcmAead,
+        quic: None,
+    });
+
+/// TLS 1.3 `TLS_CHACHA20_POLY1305_SHA256` cipher suite.
+pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
+    SupportedCipherSuite::Tls13(&Tls13CipherSuite {
+        common: CipherSuiteCommon {
+            suite: CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            hash_provider: SHA256,
+            // draft-irtf-cfrg-aead-limits Section 5.2.1
+            confidentiality_limit: u64::MAX,
+        },
+        hkdf_provider: HKDF_SHA256,
+        aead_alg: &ChaCha20Poly1305Aead,
+        quic: None,
+    });
+
+/// TLS 1.3 `TLS_AES_128_GCM_SHA256` cipher suite (compatibility profile only).
+pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite =
+    SupportedCipherSuite::Tls13(&Tls13CipherSuite {
+        common: CipherSuiteCommon {
+            suite: CipherSuite::TLS13_AES_128_GCM_SHA256,
+            hash_provider: SHA256,
+            confidentiality_limit: 1 << 24,
+        },
+        hkdf_provider: HKDF_SHA256,
+        aead_alg: &Aes128GcmAead,
+        quic: None,
+    });
+
+/// Returns the ordered list of TLS 1.3 cipher suites permitted by `policy`.
+///
+/// Note: `CipherSuitePolicy::Require256Bit` excludes `TLS_AES_128_GCM_SHA256`, which will need
+/// to be explicitly permitted once QUIC Initial packet protection (RFC 9001 §5.2) lands in M4.
+pub fn cipher_suites_for_policy(policy: &TlsPolicy) -> Result<Vec<SupportedCipherSuite>, Error> {
+    policy.validate()?;
+
+    let suites = match policy.cipher_suites() {
+        CipherSuitePolicy::AllowAes128Gcm => vec![
+            TLS13_AES_256_GCM_SHA384,
+            TLS13_CHACHA20_POLY1305_SHA256,
+            TLS13_AES_128_GCM_SHA256,
+        ],
+        CipherSuitePolicy::Require256Bit => {
+            vec![TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256]
+        }
+    };
+
+    Ok(suites)
+}
+
+#[derive(Debug)]
+struct Aes256GcmAead;
+
+impl Tls13AeadAlgorithm for Aes256GcmAead {
+    fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
+        build_encrypter::<Aes256Gcm>(&key, iv)
+    }
+
+    fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
+        build_decrypter::<Aes256Gcm>(&key, iv)
+    }
+
+    fn key_len(&self) -> usize {
+        32
+    }
+
+    fn extract_keys(
+        &self,
+        key: AeadKey,
+        iv: Iv,
+    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+        Ok(ConnectionTrafficSecrets::Aes256Gcm { key, iv })
+    }
+
+    fn fips(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Debug)]
+struct ChaCha20Poly1305Aead;
+
+impl Tls13AeadAlgorithm for ChaCha20Poly1305Aead {
+    fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
+        build_encrypter::<ChaCha20Poly1305>(&key, iv)
+    }
+
+    fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
+        build_decrypter::<ChaCha20Poly1305>(&key, iv)
+    }
+
+    fn key_len(&self) -> usize {
+        32
+    }
+
+    fn extract_keys(
+        &self,
+        key: AeadKey,
+        iv: Iv,
+    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+        Ok(ConnectionTrafficSecrets::Chacha20Poly1305 { key, iv })
+    }
+
+    fn fips(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Debug)]
+struct Aes128GcmAead;
+
+impl Tls13AeadAlgorithm for Aes128GcmAead {
+    fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
+        build_encrypter::<Aes128Gcm>(&key, iv)
+    }
+
+    fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
+        build_decrypter::<Aes128Gcm>(&key, iv)
+    }
+
+    fn key_len(&self) -> usize {
+        16
+    }
+
+    fn extract_keys(
+        &self,
+        key: AeadKey,
+        iv: Iv,
+    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+        Ok(ConnectionTrafficSecrets::Aes128Gcm { key, iv })
+    }
+
+    fn fips(&self) -> bool {
+        false
+    }
+}
+
+fn build_encrypter<C>(key: &AeadKey, iv: Iv) -> Box<dyn MessageEncrypter>
+where
+    C: AeadInOut + KeyInit + Send + Sync + 'static,
+{
+    match C::new_from_slice(key.as_ref()) {
+        Ok(cipher) => Box::new(Tls13Cipher { cipher, iv }),
+        Err(_) => Box::new(InvalidCipher),
+    }
+}
+
+fn build_decrypter<C>(key: &AeadKey, iv: Iv) -> Box<dyn MessageDecrypter>
+where
+    C: AeadInOut + KeyInit + Send + Sync + 'static,
+{
+    match C::new_from_slice(key.as_ref()) {
+        Ok(cipher) => Box::new(Tls13Cipher { cipher, iv }),
+        Err(_) => Box::new(InvalidCipher),
+    }
+}
+
+struct Tls13Cipher<C> {
+    cipher: C,
+    iv: Iv,
+}
+
+impl<C> MessageEncrypter for Tls13Cipher<C>
+where
+    C: AeadInOut + Send + Sync,
+{
+    fn encrypt(
+        &mut self,
+        msg: OutboundPlainMessage<'_>,
+        seq: u64,
+    ) -> Result<OutboundOpaqueMessage, RustlsError> {
+        let total_len = self.encrypted_payload_len(msg.payload.len());
+        let mut payload = PrefixedPayload::with_capacity(total_len);
+        payload.extend_from_chunks(&msg.payload);
+        payload.extend_from_slice(&msg.typ.to_array());
+
+        let nonce = Nonce::new(&self.iv, seq);
+        let aad = make_tls13_aad(total_len);
+        let nonce_bytes = nonce
+            .0
+            .as_slice()
+            .try_into()
+            .map_err(|_| RustlsError::EncryptError)?;
+
+        let tag = self
+            .cipher
+            .encrypt_inout_detached(nonce_bytes, &aad, payload.as_mut().into())
+            .map_err(|_| RustlsError::EncryptError)?;
+        payload.extend_from_slice(tag.as_slice());
+
+        Ok(OutboundOpaqueMessage::new(
+            ContentType::ApplicationData,
+            // RFC 8446 Section 5.1: legacy_record_version is 0x0303 (TLS 1.2).
+            ProtocolVersion::TLSv1_2,
+            payload,
+        ))
+    }
+
+    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
+        payload_len + 1 + TAG_LEN
+    }
+}
+
+impl<C> MessageDecrypter for Tls13Cipher<C>
+where
+    C: AeadInOut + Send + Sync,
+{
+    fn decrypt<'a>(
+        &mut self,
+        mut msg: InboundOpaqueMessage<'a>,
+        seq: u64,
+    ) -> Result<InboundPlainMessage<'a>, RustlsError> {
+        let payload = &mut msg.payload;
+        if payload.len() < TAG_LEN {
+            return Err(RustlsError::DecryptError);
+        }
+
+        let aad = make_tls13_aad(payload.len());
+        let nonce = Nonce::new(&self.iv, seq);
+        let nonce_bytes = nonce
+            .0
+            .as_slice()
+            .try_into()
+            .map_err(|_| RustlsError::DecryptError)?;
+
+        let plain_len = payload.len() - TAG_LEN;
+        let (ciphertext, tag_slice) = payload.split_at_mut(plain_len);
+        let tag = (&*tag_slice)
+            .try_into()
+            .map_err(|_| RustlsError::DecryptError)?;
+
+        self.cipher
+            .decrypt_inout_detached(nonce_bytes, &aad, ciphertext.into(), tag)
+            .map_err(|_| RustlsError::DecryptError)?;
+
+        payload.truncate(plain_len);
+        msg.into_tls13_unpadded_message()
+    }
+}
+
+/// Fail-closed cipher returned only if an invalid key length is passed to `encrypter`/`decrypter`.
+struct InvalidCipher;
+
+impl MessageEncrypter for InvalidCipher {
+    fn encrypt(
+        &mut self,
+        _msg: OutboundPlainMessage<'_>,
+        _seq: u64,
+    ) -> Result<OutboundOpaqueMessage, RustlsError> {
+        Err(RustlsError::EncryptError)
+    }
+
+    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
+        payload_len + 1 + TAG_LEN
+    }
+}
+
+impl MessageDecrypter for InvalidCipher {
+    fn decrypt<'a>(
+        &mut self,
+        _msg: InboundOpaqueMessage<'a>,
+        _seq: u64,
+    ) -> Result<InboundPlainMessage<'a>, RustlsError> {
+        Err(RustlsError::DecryptError)
+    }
+}

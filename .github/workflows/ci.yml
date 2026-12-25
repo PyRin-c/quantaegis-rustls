@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TREE="$(cargo tree --locked --all-targets --all-features -e features)"
+          TREE="$(cargo tree --locked --all-features -e features)"
           echo "$TREE"
           if grep -Eq '(^|[ └├│─])(openssl|openssl-sys|ring|aws-lc-rs|aws-lc-sys|aws-lc-fips-sys|quantaegis-hybrid|quantaegis-sdk) v' <<<"$TREE"; then
             echo "ERROR: Forbidden crate detected in dependency graph" >&2

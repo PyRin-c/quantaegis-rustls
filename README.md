@@ -1,7 +1,7 @@
 # quantaegis-rustls
 
-> **Status: Stage 0 (`design` / M1 key exchange complete) — Pre-`1.0.0`, not ready for production use.**
-> An independent third-party cryptographic audit has not been completed, and full TLS 1.3 `CryptoProvider` assembly is not yet implemented. See [SECURITY.md](SECURITY.md) for current maturity and guarantees.
+> **Status: Stage 1 (`experimental` / M2 standalone TLS 1.3 provider) — Pre-`1.0.0`, not ready for production use.**
+> An independent third-party cryptographic audit has not been completed. ML-DSA certificate authentication (M3) and QUIC (M4) are not yet implemented. See [SECURITY.md](SECURITY.md) for current maturity and guarantees.
 
 `quantaegis-rustls` is an independent, Pure-Rust `rustls` (`0.23.x`) cryptographic provider centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (ML-KEM / ML-DSA).
 
@@ -11,31 +11,38 @@
 2. **A (Isolated comparison / diagnostics only)**: If differential debugging or benchmarking against an existing provider is needed, keep it in an isolated, excluded crate — never in standard builds and never as an implicit fallback.
 3. **C (Selective long-term in-housing)**: Consider replacing external pure-Rust primitives with QuantAegis implementations only when justified by a dedicated ADR, specification vectors, constant-time evidence, and audit plan.
 
-## Current Milestone (M1: Key Exchange)
+## Current Milestone (M2: Standalone TLS 1.3 Provider)
 
-Implemented so far:
-- Crate layout, `#![forbid(unsafe_code)]`, strict Clippy lints (`unwrap_used`, `expect_used`, `panic` denied).
-- Supply-chain policy ([deny.toml](deny.toml)) and CI checks forbidding `openssl`, `openssl-sys`, `ring`, `aws-lc-*`, and `quantaegis-*/hazmat`.
-- `error`: structured non-panicking error type.
-- `random`: OS CSPRNG adapter (`getrandom`) implementing both `rustls::crypto::SecureRandom` and `quantaegis_core::CryptoRng`.
-- `policy`: explicit TLS 1.3 policy profiles (`Compatible`, `HybridRequired`, `PqcStrict`) with fail-closed validation.
-- `kx` (**M1**):
-  - `X25519MLKEM768` (RFC 10024): `quantaegis-ml-kem` (`MlKem768`) + `x25519-dalek` with 64-byte concatenated shared secret, `start_and_complete`, `hybrid_component` classical reuse, strict length checks, FIPS 203 §7.2 encapsulation key validation, low-order/all-zero X25519 rejection, and preserved ML-KEM implicit rejection.
-  - `MLKEM768` / `MLKEM1024` (FIPS 203) and `X25519` (RFC 7748) TLS 1.3 groups.
-  - `kx_groups_for_policy(&TlsPolicy)` fail-closed group selection.
+Implemented and tested:
+- **Policy-B Standalone Provider (`provider`, `provider_with_policy`, `capabilities`)**:
+  - Zero `openssl`, `openssl-sys`, `ring`, `aws-lc-*`, or `quantaegis-*/hazmat` in standard builds and tests.
+  - `#![forbid(unsafe_code)]`, `unwrap_used`/`expect_used`/`panic` denied by Clippy.
+- **Key Exchange (`kx`, RFC 10024 / FIPS 203 / RFC 7748)**:
+  - `X25519MLKEM768` (`quantaegis-ml-kem` `MlKem768` + `x25519-dalek` `EphemeralSecret`, 64-byte raw concatenation, `start_and_complete`, `hybrid_component` classical reuse, FIPS 203 §7.2 key validation, low-order X25519 rejection, preserved ML-KEM implicit rejection).
+  - `MLKEM768`, `MLKEM1024`, and classical `X25519`.
+- **TLS 1.3 Symmetric Crypto (`hash`, `hkdf`, `aead`)**:
+  - `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` (`aes-gcm` / `chacha20poly1305` with `zeroize`).
+  - Direct zeroizing HKDF (`hkdf::SimpleHkdf` + `hmac::SimpleHmac` with `zeroize`), avoiding unzeroized PRK `Vec<u8>` temporaries.
+- **Classical Authentication (`signature`, `key_provider`)**:
+  - Ed25519 (`ed25519-dalek` `verify_strict`), ECDSA P-256 (`p256`), and ECDSA P-384 (`p384`) for `rustls-webpki` verification and PKCS#8 / SEC1 private key loading with `SigningKey::public_key()` SPKI consistency validation.
+- **Policy-Enforcing Config Helpers (`client_config_with_roots`, `server_config_with_single_cert`, `apply_policy_to_*`)**:
+  - Enforces TLS 1.3 only, disables 0-RTT early data, installs `PolicyKeyShareSelector`, and disables session tickets/resumption under `HybridRequired`.
+  - Fails closed if `PqcStrict` / `CertificatePolicy::PostQuantumOnly` is requested before M3 ML-DSA lands.
 
-Not yet implemented (intentionally omitted from public API until verified):
-- TLS 1.3 AEAD, Hash, HKDF, classical signatures, and standalone `provider()` (M2)
-- ML-DSA certificate authentication, WebPKI integration, and `PqcStrict` enforcement (M3)
+Not yet implemented (planned milestones):
+- External interop test harness against OpenSSL 3.5 / Go 1.27+ / reference `rustls` (M2 interop follow-up)
+- Public-PKI RSA-PSS / RSA-PKCS#1 verification evaluation
+- ML-DSA (`ML-DSA-44/65/87`) authentication, RFC 9881 PKCS#8 loading, mTLS, and `PqcStrict` (M3)
 - QUIC packet/header protection (M4)
 
 ## Verification Commands
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --all-targets --locked
-cargo doc --locked --no-deps
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-targets --all-features --locked
+cargo doc --all-features --locked --no-deps
+cargo tree --locked --all-features -e features
 ```
 
 ## License
