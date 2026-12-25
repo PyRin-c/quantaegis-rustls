@@ -606,5 +606,12 @@ fn rfc9881_negative_pkcs8_decoding_and_spki_mismatch_detection() {
         TlsPolicy::hybrid_required().with_certificates(CertificatePolicy::PostQuantumOnly);
     let hybrid_pqc_caps = capabilities(&hybrid_pqc).expect("hybrid+pqc caps");
     assert!(!hybrid_pqc_caps.classical_authentication);
-    assert_eq!(hybrid_pqc_caps.kx_groups, vec![NamedGroup::X25519MLKEM768]);
+    assert_eq!(
+        hybrid_pqc_caps.kx_groups,
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+        ]
+    );
 }

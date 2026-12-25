@@ -11,7 +11,10 @@
 
 use quantaegis_rustls::QUIC_INITIAL_SUITE;
 use quantaegis_rustls::key_provider::{PqcOnlyKeyProvider, QuantAegisKeyProvider};
-use quantaegis_rustls::kx::{MLKEM768, MLKEM1024, X25519, X25519MLKEM768};
+use quantaegis_rustls::kx::{
+    MLKEM768, MLKEM1024, SECP256R1, SECP256R1MLKEM768, SECP384R1, SECP384R1MLKEM1024, X25519,
+    X25519MLKEM768,
+};
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
 use quantaegis_rustls::signature::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
 use rustls::Side;
@@ -44,8 +47,9 @@ impl XorShift64 {
 fn fuzz_smoke_kx_peer_shares_never_panic() {
     let mut prng = XorShift64(0x9E37_79B9_7F4A_7C15);
     let interesting_lens = [
-        0usize, 1, 31, 32, 33, 64, 1087, 1088, 1089, 1119, 1120, 1121, 1183, 1184, 1185, 1215,
-        1216, 1217, 1567, 1568, 1569, 2048,
+        0usize, 1, 31, 32, 33, 64, 65, 66, 96, 97, 98, 1087, 1088, 1089, 1119, 1120, 1121, 1152,
+        1153, 1154, 1183, 1184, 1185, 1215, 1216, 1217, 1248, 1249, 1250, 1567, 1568, 1569, 1664,
+        1665, 1666, 2048,
     ];
 
     for &len in &interesting_lens {
@@ -57,7 +61,16 @@ fn fuzz_smoke_kx_peer_shares_never_panic() {
                 1 => share.fill(0xFF),
                 _ => prng.fill(&mut share),
             }
-            for group in [X25519MLKEM768, MLKEM768, MLKEM1024, X25519] {
+            for group in [
+                X25519MLKEM768,
+                SECP256R1MLKEM768,
+                SECP384R1MLKEM1024,
+                MLKEM768,
+                MLKEM1024,
+                X25519,
+                SECP256R1,
+                SECP384R1,
+            ] {
                 let _ = group.start_and_complete(&share);
                 let active = group.start().expect("local start");
                 let _ = active.complete(&share);

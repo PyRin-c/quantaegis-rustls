@@ -5,7 +5,11 @@
 use quantaegis_core::Kem;
 use quantaegis_ml_kem::{MlKem768, ml_kem_768};
 use quantaegis_rustls::kx::{
-    MLKEM768, MLKEM1024, X25519, X25519MLKEM768, X25519MLKEM768_CLIENT_SHARE_LEN,
+    MLKEM768, MLKEM1024, SECP256R1, SECP256R1_SHARE_LEN, SECP256R1MLKEM768,
+    SECP256R1MLKEM768_CLIENT_SHARE_LEN, SECP256R1MLKEM768_SERVER_SHARE_LEN,
+    SECP256R1MLKEM768_SHARED_SECRET_LEN, SECP384R1, SECP384R1_SHARE_LEN, SECP384R1MLKEM1024,
+    SECP384R1MLKEM1024_CLIENT_SHARE_LEN, SECP384R1MLKEM1024_SERVER_SHARE_LEN,
+    SECP384R1MLKEM1024_SHARED_SECRET_LEN, X25519, X25519MLKEM768, X25519MLKEM768_CLIENT_SHARE_LEN,
     X25519MLKEM768_SERVER_SHARE_LEN, X25519MLKEM768_SHARED_SECRET_LEN, kx_groups_for_policy,
 };
 use quantaegis_rustls::{CertificatePolicy, Error, OsSecureRandom, TlsPolicy};
@@ -300,14 +304,31 @@ fn policy_filters_key_exchange_groups_without_downgrade() {
         .into_iter()
         .map(SupportedKxGroup::name)
         .collect();
-    assert_eq!(compat, vec![NamedGroup::X25519MLKEM768, NamedGroup::X25519]);
+    assert_eq!(
+        compat,
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+            NamedGroup::X25519,
+            NamedGroup::secp256r1,
+            NamedGroup::secp384r1,
+        ]
+    );
 
     let hybrid: Vec<NamedGroup> = kx_groups_for_policy(&TlsPolicy::hybrid_required())
         .expect("hybrid_required valid")
         .into_iter()
         .map(SupportedKxGroup::name)
         .collect();
-    assert_eq!(hybrid, vec![NamedGroup::X25519MLKEM768]);
+    assert_eq!(
+        hybrid,
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+        ]
+    );
 
     let strict: Vec<NamedGroup> = kx_groups_for_policy(&TlsPolicy::pqc_strict())
         .expect("pqc_strict valid")
@@ -318,6 +339,8 @@ fn policy_filters_key_exchange_groups_without_downgrade() {
         strict,
         vec![
             NamedGroup::X25519MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+            NamedGroup::secp256r1MLKEM768,
             NamedGroup::MLKEM1024,
             NamedGroup::MLKEM768,
         ]
@@ -328,4 +351,88 @@ fn policy_filters_key_exchange_groups_without_downgrade() {
         kx_groups_for_policy(&invalid),
         Err(Error::InvalidPolicy(_))
     ));
+}
+
+#[test]
+fn secp256r1mlkem768_and_secp384r1mlkem1024_wire_contract_and_negative_checks() {
+    // 1. secp256r1MLKEM768: Classical || PQ ordering (65 + 1184 = 1249 client, 65 + 1088 = 1153 server, 64 B secret)
+    assert_eq!(SECP256R1MLKEM768.name(), NamedGroup::secp256r1MLKEM768);
+    assert!(SECP256R1MLKEM768.usable_for_version(ProtocolVersion::TLSv1_3));
+    assert!(!SECP256R1MLKEM768.usable_for_version(ProtocolVersion::TLSv1_2));
+
+    let client = SECP256R1MLKEM768.start().expect("p256+mlkem768 start");
+    assert_eq!(client.pub_key().len(), SECP256R1MLKEM768_CLIENT_SHARE_LEN);
+    assert_eq!(client.pub_key()[0], 0x04); // classical secp256r1 uncompressed point FIRST
+    let (comp_group, comp_share) = client.hybrid_component().expect("classical component");
+    assert_eq!(comp_group, NamedGroup::secp256r1);
+    assert_eq!(comp_share.len(), SECP256R1_SHARE_LEN);
+    assert_eq!(comp_share, &client.pub_key()[..SECP256R1_SHARE_LEN]);
+
+    let server = SECP256R1MLKEM768
+        .start_and_complete(client.pub_key())
+        .expect("p256+mlkem768 server");
+    assert_eq!(server.pub_key.len(), SECP256R1MLKEM768_SERVER_SHARE_LEN);
+    assert_eq!(server.pub_key[0], 0x04);
+    assert_eq!(
+        server.secret.secret_bytes().len(),
+        SECP256R1MLKEM768_SHARED_SECRET_LEN
+    );
+    let client_ss = client
+        .complete(&server.pub_key)
+        .expect("p256+mlkem768 client");
+    assert_eq!(client_ss.secret_bytes(), server.secret.secret_bytes());
+
+    // 2. secp384r1MLKEM1024: Classical || PQ ordering (97 + 1568 = 1665 client & server, 80 B secret)
+    assert_eq!(SECP384R1MLKEM1024.name(), NamedGroup::secp384r1MLKEM1024);
+    let client384 = SECP384R1MLKEM1024.start().expect("p384+mlkem1024 start");
+    assert_eq!(
+        client384.pub_key().len(),
+        SECP384R1MLKEM1024_CLIENT_SHARE_LEN
+    );
+    assert_eq!(client384.pub_key()[0], 0x04);
+    let (comp384_group, comp384_share) = client384
+        .hybrid_component()
+        .expect("p384 classical component");
+    assert_eq!(comp384_group, NamedGroup::secp384r1);
+    assert_eq!(comp384_share.len(), SECP384R1_SHARE_LEN);
+    assert_eq!(comp384_share, &client384.pub_key()[..SECP384R1_SHARE_LEN]);
+
+    let server384 = SECP384R1MLKEM1024
+        .start_and_complete(client384.pub_key())
+        .expect("p384+mlkem1024 server");
+    assert_eq!(server384.pub_key.len(), SECP384R1MLKEM1024_SERVER_SHARE_LEN);
+    assert_eq!(server384.pub_key[0], 0x04);
+    assert_eq!(
+        server384.secret.secret_bytes().len(),
+        SECP384R1MLKEM1024_SHARED_SECRET_LEN
+    );
+    let client384_ss = client384
+        .complete(&server384.pub_key)
+        .expect("p384+mlkem1024 client");
+    assert_eq!(client384_ss.secret_bytes(), server384.secret.secret_bytes());
+
+    // 3. Classical secp256r1 & secp384r1 reject compressed points, identity, and off-curve shares.
+    for (group, uncompressed_len) in [
+        (SECP256R1, SECP256R1_SHARE_LEN),
+        (SECP384R1, SECP384R1_SHARE_LEN),
+    ] {
+        // Compressed point (0x02 || X) must be rejected per RFC 8446 §4.2.8.2.
+        let mut compressed = vec![0x02u8; 1 + (uncompressed_len - 1) / 2];
+        compressed[1] = 0x01;
+        assert!(matches!(
+            group.start_and_complete(&compressed),
+            Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+        ));
+        // Point at infinity / all-zero 0x00 and off-curve 0x04 || 0..0 must be rejected.
+        assert!(matches!(
+            group.start_and_complete(&[0x00]),
+            Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+        ));
+        let mut off_curve = vec![0x00u8; uncompressed_len];
+        off_curve[0] = 0x04;
+        assert!(matches!(
+            group.start_and_complete(&off_curve),
+            Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+        ));
+    }
 }

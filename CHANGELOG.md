@@ -31,3 +31,6 @@ All notable changes to `quantaegis-rustls` are documented in this file.
   - Independent `fuzz/` (`cargo-fuzz`) workspace with 4 attack-surface targets (`kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, `quic_hp_and_aead`) plus deterministic cross-platform `tests/fuzz_smoke.rs`.
   - Isolated `benches/` Criterion workspace comparing `quantaegis-rustls` vs `rustls (aws_lc_rs)` for `X25519MLKEM768` KX, full TLS 1.3 handshakes, and QUIC 1-RTT AEAD throughput.
   - Runnable loopback TCP TLS 1.3 & QUIC v1 example CLI (`examples/pqc_tls_demo.rs`).
+- **M5+ Extensions (Additional RFC 10024 Hybrids & Real-Socket `quinn` QUIC Interop)**:
+  - Added `SECP256R1MLKEM768` (`secp256r1 || ML-KEM-768`), `SECP384R1MLKEM1024` (`secp384r1 || ML-KEM-1024`), `SECP256R1`, and `SECP384R1` with zero new root crate dependencies (`Cargo.lock` unchanged), verified bidirectionally against reference `rustls (aws_lc_rs)` and OpenSSL 3.6+/4.1+.
+  - Added real loopback UDP socket `quinn` QUIC interop tests (`interop/tests/quinn_real_socket_interop.rs`) verifying bidirectional `quantaegis-rustls` <-> `aws_lc_rs` and full post-quantum `PqcStrict.for_quic()` (ML-DSA-65 + `X25519MLKEM768` + ALPN `h3`) streams over UDP.

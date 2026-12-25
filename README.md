@@ -17,9 +17,9 @@ Implemented and verified:
 - **Policy-B Standalone Provider (`provider`, `provider_with_policy`, `capabilities`)**:
   - Zero `openssl`, `openssl-sys`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, or `quantaegis-*/hazmat` in standard builds and tests.
   - `#![forbid(unsafe_code)]`, `unwrap_used`/`expect_used`/`panic` denied by Clippy.
-- **Key Exchange (`kx`, RFC 10024 / FIPS 203 / RFC 7748)**:
-  - `X25519MLKEM768` (`quantaegis-ml-kem` `MlKem768` + `x25519-dalek` `EphemeralSecret`, 64-byte raw concatenation, `start_and_complete`, `hybrid_component` classical reuse, FIPS 203 §7.2 key validation, low-order X25519 rejection, preserved ML-KEM implicit rejection).
-  - `MLKEM768`, `MLKEM1024`, and classical `X25519`.
+- **Key Exchange (`kx`, RFC 10024 / FIPS 203 / RFC 7748 / RFC 8446)**:
+  - `X25519MLKEM768` (`ML-KEM-768 || X25519`), `SECP256R1MLKEM768` (`secp256r1 || ML-KEM-768`), and `SECP384R1MLKEM1024` (`secp384r1 || ML-KEM-1024`) with `start_and_complete`, `hybrid_component` classical reuse, FIPS 203 §7.2 key validation, low-order X25519 rejection, strict uncompressed SEC1 P-256/P-384 validation, and preserved ML-KEM implicit rejection.
+  - Pure PQ `MLKEM768`, `MLKEM1024`, and classical `X25519`, `SECP256R1`, `SECP384R1`.
 - **TLS 1.3 & QUIC Symmetric Crypto (`hash`, `hkdf`, `aead`, `quic`)**:
   - `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` (`aes-gcm` / `chacha20poly1305` with `zeroize` and zeroized per-record/per-packet nonces).
   - Direct RFC 2104/5869 HKDF over `sha2` (`zeroize` enabled) with `SecretBytes` PRK storage.

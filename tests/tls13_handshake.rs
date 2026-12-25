@@ -803,7 +803,14 @@ fn capabilities_and_policy_key_share_selector_report_truthful_metadata() {
     assert_eq!(compat_caps.profile, TlsProfile::Compatible);
     assert_eq!(
         compat_caps.kx_groups,
-        vec![NamedGroup::X25519MLKEM768, NamedGroup::X25519]
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+            NamedGroup::X25519,
+            NamedGroup::secp256r1,
+            NamedGroup::secp384r1,
+        ]
     );
     assert!(compat_caps.classical_authentication);
     assert_eq!(
@@ -813,7 +820,14 @@ fn capabilities_and_policy_key_share_selector_report_truthful_metadata() {
 
     let hybrid_caps = capabilities(&TlsPolicy::hybrid_required()).expect("hybrid caps");
     assert_eq!(hybrid_caps.profile, TlsProfile::HybridRequired);
-    assert_eq!(hybrid_caps.kx_groups, vec![NamedGroup::X25519MLKEM768]);
+    assert_eq!(
+        hybrid_caps.kx_groups,
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
+            NamedGroup::secp384r1MLKEM1024,
+        ]
+    );
     assert_eq!(
         hybrid_caps.cipher_suites,
         vec![

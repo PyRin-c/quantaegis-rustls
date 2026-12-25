@@ -93,8 +93,11 @@ fn run_openssl(openssl: &Path, args: &[&str], cwd: &Path) {
 }
 
 fn generate_openssl_pki(openssl: &Path, tag: &str, key_alg: &str) -> OpenSslPki {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "qa_rustls_openssl_interop_{tag}_{}",
+        "qa_rustls_openssl_interop_{tag}_{}_{seq}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -451,4 +454,144 @@ fn openssl_negative_no_downgrade_and_untrusted_ca() {
         !out.status.success(),
         "OpenSSL s_client with untrusted CA must fail verification"
     );
+}
+
+#[test]
+fn openssl_bidirectional_secp256r1mlkem768_and_secp384r1mlkem1024_interop() {
+    let openssl = find_openssl();
+    let pki = generate_openssl_pki(&openssl, "nist_hybrids", "ed25519");
+    fs::write(pki.dir.join("hello.txt"), "hello-from-openssl-pqc").expect("write hello.txt");
+
+    for (openssl_group, expected_group) in [
+        ("SecP256r1MLKEM768", NamedGroup::secp256r1MLKEM768),
+        ("SecP384r1MLKEM1024", NamedGroup::secp384r1MLKEM1024),
+    ] {
+        // Direction 1: QA HybridRequired client -> OpenSSL s_server restricted to NIST hybrid group
+        let port = pick_unused_port();
+        let addr = format!("127.0.0.1:{port}");
+        let mut s_server = Command::new(&openssl)
+            .args([
+                "s_server",
+                "-accept",
+                &addr,
+                "-tls1_3",
+                "-groups",
+                openssl_group,
+                "-ciphersuites",
+                "TLS_AES_256_GCM_SHA384",
+                "-WWW",
+                "-naccept",
+                "1",
+                "-cert",
+            ])
+            .arg(&pki.leaf_pem)
+            .arg("-key")
+            .arg(&pki.leaf_key)
+            .current_dir(&pki.dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn openssl s_server");
+
+        let mut tcp_opt = None;
+        for _ in 0..40 {
+            if let Ok(stream) = TcpStream::connect(&addr) {
+                tcp_opt = Some(stream);
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let tcp = tcp_opt.expect("connect to openssl s_server");
+
+        let client_cfg = Arc::new(
+            client_config_with_roots(&TlsPolicy::hybrid_required(), pki.roots.clone())
+                .expect("qa client"),
+        );
+        let conn =
+            ClientConnection::new(client_cfg, ServerName::try_from("localhost").expect("dns"))
+                .expect("client conn");
+        let mut tls = StreamOwned::new(conn, tcp);
+        tls.write_all(b"GET /hello.txt HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            .expect("write HTTP");
+        tls.flush().expect("flush HTTP");
+        let mut resp = Vec::new();
+        let _ = tls.read_to_end(&mut resp);
+        let body = String::from_utf8_lossy(&resp);
+        assert!(
+            body.contains("hello-from-openssl-pqc"),
+            "{openssl_group}: unexpected OpenSSL response: {body}"
+        );
+        assert_eq!(
+            tls.conn
+                .negotiated_key_exchange_group()
+                .map(SupportedKxGroup::name),
+            Some(expected_group)
+        );
+        drop(tls);
+        let _ = s_server.wait();
+
+        // Direction 2: OpenSSL s_client restricted to NIST hybrid group -> QA HybridRequired server
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let srv_addr = listener.local_addr().expect("addr");
+        let server_cfg = Arc::new(
+            server_config_with_single_cert(
+                &TlsPolicy::hybrid_required(),
+                pki.chain.clone(),
+                pki.key.clone_key(),
+            )
+            .expect("qa server"),
+        );
+        let handle = thread::spawn(move || {
+            let (tcp, _) = listener.accept().expect("accept");
+            let conn = ServerConnection::new(server_cfg).expect("server conn");
+            let mut tls = StreamOwned::new(conn, tcp);
+            let mut req = [0u8; 64];
+            let n = tls.read(&mut req).expect("read from s_client");
+            assert!(String::from_utf8_lossy(&req[..n]).contains("ping-hybrid"));
+            tls.write_all(b"pong-hybrid\n").expect("write to s_client");
+            tls.flush().expect("flush");
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+            tls.conn
+                .negotiated_key_exchange_group()
+                .map(SupportedKxGroup::name)
+        });
+
+        let mut child = Command::new(&openssl)
+            .args([
+                "s_client",
+                "-connect",
+                &srv_addr.to_string(),
+                "-servername",
+                "localhost",
+                "-tls1_3",
+                "-groups",
+                openssl_group,
+                "-ciphersuites",
+                "TLS_AES_256_GCM_SHA384",
+                "-verify_return_error",
+                "-ign_eof",
+                "-CAfile",
+            ])
+            .arg(&pki.ca_pem)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn openssl s_client");
+        {
+            let mut stdin = child.stdin.take().expect("stdin");
+            stdin.write_all(b"ping-hybrid\n").expect("write stdin");
+            stdin.flush().expect("flush stdin");
+        }
+        let out = child.wait_with_output().expect("wait s_client");
+        let observed = handle.join().expect("server thread");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("pong-hybrid"),
+            "{openssl_group}: s_client failed: stdout={stdout} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(observed, Some(expected_group));
+    }
 }

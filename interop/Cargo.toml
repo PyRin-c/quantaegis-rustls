@@ -13,7 +13,10 @@ publish = false
 # and independent peers: reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, and Go 1.24+.
 
 [dev-dependencies]
+quantaegis-ml-dsa = { version = "0.3.0", default-features = false, features = ["std"] }
 quantaegis-rustls = { path = ".." }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt", "net"] }
