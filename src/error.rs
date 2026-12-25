@@ -1,0 +1,86 @@
+//! Structured, non-panicking error types for `quantaegis-rustls`.
+
+use core::fmt;
+
+/// Error returned by `quantaegis-rustls` operations and policy validation.
+///
+/// Variants never embed raw secret material so `Display` and `Debug` outputs remain safe to log.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Error {
+    /// Operating system CSPRNG failed to supply entropy.
+    RngFailure,
+    /// Peer key-share payload length did not match the RFC-mandated size.
+    InvalidKeyShareLength {
+        /// Expected byte length per specification.
+        expected: usize,
+        /// Actual byte length received from the peer.
+        actual: usize,
+    },
+    /// Peer key-share payload failed cryptographic validation.
+    InvalidKeyShare,
+    /// Classical Diffie-Hellman step produced a non-contributory (all-zero) shared secret.
+    NonContributoryKeyExchange,
+    /// Requested TLS security policy is empty, unsupported, or internally contradictory.
+    InvalidPolicy(&'static str),
+    /// Underlying cryptographic primitive reported a failure.
+    CryptoFailure,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RngFailure => f.write_str("OS CSPRNG failed to generate random bytes"),
+            Self::InvalidKeyShareLength { expected, actual } => {
+                write!(
+                    f,
+                    "invalid TLS key share length: expected {expected} bytes, got {actual} bytes"
+                )
+            }
+            Self::InvalidKeyShare => f.write_str("peer TLS key share failed validation"),
+            Self::NonContributoryKeyExchange => {
+                f.write_str("key exchange produced a non-contributory shared secret")
+            }
+            Self::InvalidPolicy(reason) => write!(f, "invalid TLS security policy: {reason}"),
+            Self::CryptoFailure => f.write_str("underlying cryptographic operation failed"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<quantaegis_core::Error> for Error {
+    fn from(err: quantaegis_core::Error) -> Self {
+        match err {
+            quantaegis_core::Error::RngFailure => Self::RngFailure,
+            quantaegis_core::Error::InvalidLength { expected, actual } => {
+                Self::InvalidKeyShareLength { expected, actual }
+            }
+            _ => Self::CryptoFailure,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_quantaegis_errors_without_panicking() {
+        assert_eq!(
+            Error::from(quantaegis_core::Error::RngFailure),
+            Error::RngFailure
+        );
+        assert_eq!(
+            Error::from(quantaegis_core::Error::InvalidLength {
+                expected: 1216,
+                actual: 32,
+            }),
+            Error::InvalidKeyShareLength {
+                expected: 1216,
+                actual: 32,
+            }
+        );
+        assert_ne!(Error::InvalidKeyShare.to_string(), "");
+    }
+}

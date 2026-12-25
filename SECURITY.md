@@ -1,0 +1,28 @@
+# Security Policy
+
+## Maturity & Production Readiness Status
+
+> **Current Maturity Stage: Stage 0 (`design` / M0 bootstrap) — Pre-`1.0.0`, External Audit Not Completed**
+>
+> `quantaegis-rustls` is under initial development and is **not** ready for production deployment. Do not claim FIPS 140-3 certification or full post-quantum authentication based on this crate.
+
+| Stage | Label | Meaning |
+| :--- | :--- | :--- |
+| **Stage 0** (Current) | `design` | Architecture, ADRs, supply-chain gates, and M0 foundation modules only |
+| **Stage 1** | `experimental` | Working TLS 1.3 provider passing RFC 10024 / TLS 1.3 interop against OpenSSL 3.5, Go, and reference rustls |
+| **Stage 2** | `hardened` | Negative testing, fuzzing, zeroization/constant-time verification, and ML-DSA auth complete |
+| **Stage 3** | `pre-audit` | API frozen, traceability complete, undergoing independent security audit |
+| **Stage 4** | `audited` | Independent cryptographic audit completed and critical/high findings resolved (`>= 1.0.0`) |
+
+## Core Security Invariants
+
+- **Memory safety**: `#![forbid(unsafe_code)]` across the entire crate; `unwrap_used`, `expect_used`, and `panic` denied by Clippy.
+- **No implicit fallback**: Disallowed algorithms are excluded from the constructed provider; strict policies fail closed instead of downgrading.
+- **No `hazmat` in production builds**: `quantaegis-ml-kem/hazmat` and `quantaegis-ml-dsa/hazmat` are never enabled in standard builds (checked in CI via `cargo tree -e features`).
+- **No native C TLS/crypto backends**: Standard builds forbid `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, and `aws-lc-fips-sys` (enforced by `deny.toml` and CI).
+- **Standards fidelity**: TLS hybrid key exchange follows RFC 10024 (`X25519MLKEM768`, 64-byte concatenated shared secret). QuantAegis's generic `X-Wing` combiner MUST NEVER be registered as TLS `X25519MLKEM768`.
+- **Secret hygiene**: Secret keys, ephemeral scalars, and shared secrets are zeroized on drop and redacted in `Debug` / `Display` / error messages.
+
+## Reporting a Vulnerability
+
+Do **not** open a public GitHub issue or pull request for suspected cryptographic flaws, side-channel leaks, or memory safety issues. Report findings privately via GitHub Private Vulnerability Reporting once the remote repository is published.

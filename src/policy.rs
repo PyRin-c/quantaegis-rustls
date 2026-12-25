@@ -1,0 +1,223 @@
+//! Explicit TLS 1.3 security policy profiles.
+//!
+//! Unlike `quantaegis-sdk::SecurityPolicy` (which governs offline KEM/envelope/signature
+//! operations), [`TlsPolicy`] separates TLS-specific dimensions: key exchange, cipher suites,
+//! certificate/handshake authentication, session resumption, and 0-RTT early data.
+
+use crate::Error;
+
+/// Named TLS 1.3 security policy profiles.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TlsProfile {
+    /// Prioritizes PQ/T hybrid key exchange (`X25519MLKEM768`) while permitting explicitly
+    /// approved classical fallbacks for general interoperability.
+    #[default]
+    Compatible,
+    /// Requires PQ/T hybrid key exchange (forbids classical-only key exchange).
+    /// Classical certificates remain separately configurable so callers never confuse hybrid
+    /// key agreement with full post-quantum authentication.
+    HybridRequired,
+    /// Requires approved Category 3+ post-quantum or PQ/T hybrid key exchange and post-quantum
+    /// authentication (ML-DSA), with no classical fallback and no AES-128-GCM.
+    PqcStrict,
+}
+
+/// Permitted TLS 1.3 key exchange mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum KeyExchangePolicy {
+    /// Prefer PQ/T hybrid groups while permitting explicitly approved classical groups.
+    HybridPreferredWithClassical,
+    /// Allow only PQ/T hybrid key exchange groups (no classical-only or pure-PQ groups).
+    HybridOnly,
+    /// Allow only approved Category 3+ post-quantum or PQ/T hybrid key exchange groups.
+    PostQuantumOrHybridOnly,
+}
+
+/// Permitted certificate and handshake authentication mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum CertificatePolicy {
+    /// Allow explicitly approved classical PKI certificates (and PQC once enabled).
+    AllowClassical,
+    /// Require post-quantum (ML-DSA) authentication and certificate chains only.
+    PostQuantumOnly,
+}
+
+/// Permitted TLS 1.3 AEAD cipher suite strength.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum CipherSuitePolicy {
+    /// Prefer 256-bit suites while permitting `TLS_AES_128_GCM_SHA256` for compatibility.
+    AllowAes128Gcm,
+    /// Restrict to 256-bit TLS 1.3 suites (`TLS_AES_256_GCM_SHA384` and
+    /// `TLS_CHACHA20_POLY1305_SHA256`).
+    Require256Bit,
+}
+
+/// TLS 1.3 session resumption control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ResumptionPolicy {
+    /// Disable session resumption (fail-closed default for strict policies).
+    Disabled,
+    /// Permit standard TLS 1.3 session resumption (0-RTT remains disabled).
+    EnabledWithoutEarlyData,
+}
+
+/// Validated TLS 1.3 policy configuration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TlsPolicy {
+    profile: TlsProfile,
+    key_exchange: KeyExchangePolicy,
+    certificates: CertificatePolicy,
+    cipher_suites: CipherSuitePolicy,
+    resumption: ResumptionPolicy,
+}
+
+impl Default for TlsPolicy {
+    fn default() -> Self {
+        Self::compatible()
+    }
+}
+
+impl TlsPolicy {
+    /// Returns the default [`TlsProfile::Compatible`] policy.
+    pub const fn compatible() -> Self {
+        Self {
+            profile: TlsProfile::Compatible,
+            key_exchange: KeyExchangePolicy::HybridPreferredWithClassical,
+            certificates: CertificatePolicy::AllowClassical,
+            cipher_suites: CipherSuitePolicy::AllowAes128Gcm,
+            resumption: ResumptionPolicy::EnabledWithoutEarlyData,
+        }
+    }
+
+    /// Returns a [`TlsProfile::HybridRequired`] policy.
+    ///
+    /// Classical-only key exchange is forbidden. Session resumption and 0-RTT are disabled by
+    /// default until policy-bound ticket validation is verified.
+    pub const fn hybrid_required() -> Self {
+        Self {
+            profile: TlsProfile::HybridRequired,
+            key_exchange: KeyExchangePolicy::HybridOnly,
+            certificates: CertificatePolicy::AllowClassical,
+            cipher_suites: CipherSuitePolicy::Require256Bit,
+            resumption: ResumptionPolicy::Disabled,
+        }
+    }
+
+    /// Returns a [`TlsProfile::PqcStrict`] policy.
+    ///
+    /// Forbids classical-only key exchange, classical certificates, AES-128-GCM, 0-RTT, and
+    /// unverified session resumption.
+    pub const fn pqc_strict() -> Self {
+        Self {
+            profile: TlsProfile::PqcStrict,
+            key_exchange: KeyExchangePolicy::PostQuantumOrHybridOnly,
+            certificates: CertificatePolicy::PostQuantumOnly,
+            cipher_suites: CipherSuitePolicy::Require256Bit,
+            resumption: ResumptionPolicy::Disabled,
+        }
+    }
+
+    /// Returns the base [`TlsProfile`].
+    pub const fn profile(&self) -> TlsProfile {
+        self.profile
+    }
+
+    /// Returns the configured [`KeyExchangePolicy`].
+    pub const fn key_exchange(&self) -> KeyExchangePolicy {
+        self.key_exchange
+    }
+
+    /// Returns the configured [`CertificatePolicy`].
+    pub const fn certificates(&self) -> CertificatePolicy {
+        self.certificates
+    }
+
+    /// Returns the configured [`CipherSuitePolicy`].
+    pub const fn cipher_suites(&self) -> CipherSuitePolicy {
+        self.cipher_suites
+    }
+
+    /// Returns the configured [`ResumptionPolicy`].
+    pub const fn resumption(&self) -> ResumptionPolicy {
+        self.resumption
+    }
+
+    /// Configures the certificate authentication policy.
+    ///
+    /// Rejected during [`Self::validate`] if incompatible with [`TlsProfile::PqcStrict`].
+    #[must_use]
+    pub const fn with_certificates(mut self, certificates: CertificatePolicy) -> Self {
+        self.certificates = certificates;
+        self
+    }
+
+    /// Configures the cipher suite policy.
+    ///
+    /// Rejected during [`Self::validate`] if incompatible with [`TlsProfile::PqcStrict`].
+    #[must_use]
+    pub const fn with_cipher_suites(mut self, cipher_suites: CipherSuitePolicy) -> Self {
+        self.cipher_suites = cipher_suites;
+        self
+    }
+
+    /// Validates that all policy dimensions are internally consistent and fail-closed.
+    pub const fn validate(&self) -> Result<(), Error> {
+        match self.profile {
+            TlsProfile::Compatible => Ok(()),
+            TlsProfile::HybridRequired => {
+                if !matches!(self.key_exchange, KeyExchangePolicy::HybridOnly) {
+                    return Err(Error::InvalidPolicy(
+                        "HybridRequired requires KeyExchangePolicy::HybridOnly",
+                    ));
+                }
+                Ok(())
+            }
+            TlsProfile::PqcStrict => {
+                if matches!(
+                    self.key_exchange,
+                    KeyExchangePolicy::HybridPreferredWithClassical
+                ) {
+                    return Err(Error::InvalidPolicy(
+                        "PqcStrict forbids classical-only key exchange",
+                    ));
+                }
+                if !matches!(self.certificates, CertificatePolicy::PostQuantumOnly) {
+                    return Err(Error::InvalidPolicy(
+                        "PqcStrict requires post-quantum certificates",
+                    ));
+                }
+                if !matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
+                    return Err(Error::InvalidPolicy("PqcStrict forbids AES-128-GCM"));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_profiles_are_valid() {
+        assert_eq!(TlsPolicy::compatible().validate(), Ok(()));
+        assert_eq!(TlsPolicy::hybrid_required().validate(), Ok(()));
+        assert_eq!(TlsPolicy::pqc_strict().validate(), Ok(()));
+    }
+
+    #[test]
+    fn contradictory_strict_policies_are_rejected() {
+        let bad_certs =
+            TlsPolicy::pqc_strict().with_certificates(CertificatePolicy::AllowClassical);
+        assert!(matches!(bad_certs.validate(), Err(Error::InvalidPolicy(_))));
+
+        let bad_aes = TlsPolicy::pqc_strict().with_cipher_suites(CipherSuitePolicy::AllowAes128Gcm);
+        assert!(matches!(bad_aes.validate(), Err(Error::InvalidPolicy(_))));
+    }
+}

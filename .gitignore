@@ -1,0 +1,32 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Lockfile policy:
+# Cargo.lock IS committed for reproducible builds and supply-chain verification (cargo-deny).
+
+# Benchmarks, profiling, and coverage
+*.profraw
+*.profdata
+lcov.info
+/target/criterion/
+
+# Fuzzing artifacts and local corpora
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/target/
+
+# Internal / private documentation (never published)
+/docs_inside/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini

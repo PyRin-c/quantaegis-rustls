@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+  RUSTDOCFLAGS: "-D warnings"
+
+jobs:
+  lint-and-test:
+    name: Lint, Test, Rustdoc & Supply-Chain Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Unit & integration tests
+        run: cargo test --all-targets --locked
+      - name: Rustdoc
+        run: cargo doc --locked --no-deps
+      - name: Enforce Policy B dependency & hazmat gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          TREE="$(cargo tree --locked -e features)"
+          echo "$TREE"
+          for forbidden in "openssl " "openssl-sys " "ring " "aws-lc-rs " "aws-lc-sys " "aws-lc-fips-sys "; do
+            if grep -q "$forbidden" <<<"$TREE"; then
+              echo "ERROR: Forbidden crate detected in dependency graph: $forbidden" >&2
+              exit 1
+            fi
+          done
+          if grep -Eq "quantaegis-(ml-kem|ml-dsa|slh-dsa) feature \"hazmat\"" <<<"$TREE"; then
+            echo "ERROR: QuantAegis hazmat feature enabled in standard build" >&2
+            exit 1
+          fi
+
+  msrv:
+    name: MSRV Check (Rust 1.88.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: cargo check --all-targets --locked
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --locked check

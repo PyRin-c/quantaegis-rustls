@@ -1,0 +1,47 @@
+# cargo-deny v2 supply-chain policy for `quantaegis-rustls` (Policy B: Pure Rust, QuantAegis-centered).
+#
+# Run locally or in CI with:
+#   cargo deny check
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+# Policy B forbids native C TLS/crypto backends in standard builds.
+# Strategy A comparison benchmarks (if ever created) must live in an isolated,
+# excluded manifest outside this dependency graph.
+deny = [
+    { crate = "openssl", reason = "Policy B forbids OpenSSL native linkage in standard builds" },
+    { crate = "openssl-sys", reason = "Policy B forbids OpenSSL native linkage in standard builds" },
+    { crate = "ring", reason = "Policy B forbids ring as a required dependency in standard builds" },
+    { crate = "aws-lc-rs", reason = "Policy B forbids AWS-LC in standard builds" },
+    { crate = "aws-lc-sys", reason = "Policy B forbids AWS-LC in standard builds" },
+    { crate = "aws-lc-fips-sys", reason = "Policy B forbids AWS-LC in standard builds" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
