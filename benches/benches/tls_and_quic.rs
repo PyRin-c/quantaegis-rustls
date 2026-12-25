@@ -2,10 +2,11 @@
 //! side by side against reference `rustls 0.23.49` (`aws_lc_rs`) under identical key exchange,
 //! cipher suites, certificates, and payload sizes.
 
+use std::hint::black_box;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use quantaegis_rustls::aead::{TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256};
 use quantaegis_rustls::kx::X25519MLKEM768;
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
