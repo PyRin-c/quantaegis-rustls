@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
-          arguments: --locked check
+          arguments: --locked
 
   libfuzzer:
     name: LibFuzzer (${{ matrix.target }})
@@ -37,10 +37,8 @@ jobs:
           - mldsa_verify
           - quic_hp_and_aead
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
-        with:
-          toolchain: nightly
       - name: Install cargo-fuzz
         run: cargo +nightly install cargo-fuzz --locked
       - name: Run libFuzzer target
@@ -56,7 +54,7 @@ jobs:
           cargo +nightly fuzz run --fuzz-dir fuzz "$FUZZ_TARGET" -- -max_total_time="$FUZZ_DURATION"
       - name: Upload crash artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}

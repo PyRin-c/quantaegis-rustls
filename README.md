@@ -33,7 +33,7 @@ Implemented and verified:
   - 4 `cargo-fuzz` targets (`kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, `quic_hp_and_aead`) + deterministic cross-platform `tests/fuzz_smoke.rs`.
   - Isolated Criterion benchmark suite (`benches/`) comparing `quantaegis-rustls` vs `rustls` (`aws_lc_rs`) on identical KX, handshakes, and QUIC AEAD workloads.
   - Runnable end-to-end TCP TLS 1.3 & QUIC v1 example CLI (`cargo run --example pqc_tls_demo`).
-  - Bidirectional TLS 1.3 and QUIC v1/v2 interop against reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, Go 1.24+ (`crypto/tls`), and real UDP `quinn`.
+  - Bidirectional TLS 1.3 and QUIC v1/v2 interop against reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, Go 1.25+ (`crypto/tls`), and real UDP `quinn`.
 
 ## Verification Commands
 
@@ -45,7 +45,7 @@ cargo doc --all-features --locked --no-deps
 cargo run --example pqc_tls_demo --locked
 cargo tree --locked --all-features -e features
 
-# Isolated external interop suite (requires Go 1.24+ and OpenSSL 3.5+):
+# Isolated external interop suite (requires Go 1.25+ and OpenSSL 3.5+):
 cargo test --manifest-path interop/Cargo.toml --all-targets --locked
 
 # Isolated Criterion benchmarks (Policy B vs reference rustls aws_lc_rs):

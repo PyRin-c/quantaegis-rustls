@@ -8,7 +8,7 @@
 - **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.0`, Edition `2024`, MSRV `1.88`, Apache-2.0, `publish = false`)
 - **Strategy**: Policy **B** (Pure-Rust standalone `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives + audited Pure-Rust dependencies; zero OpenSSL / AWS-LC / `ring` linkage; `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`).
 - **Isolated Excluded Workspaces** (never linked into standard builds):
-  - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.24+, and `quinn`.
+  - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.25+, and `quinn`.
   - `benches/` — Apples-to-apples Criterion benchmarks against `rustls (aws_lc_rs)`.
   - `fuzz/` — `cargo-fuzz` / `libfuzzer-sys` harnesses.
 

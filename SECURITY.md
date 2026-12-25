@@ -14,7 +14,7 @@
 | Stage | Label | Meaning |
 | :--- | :--- | :--- |
 | **Stage 0** | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
-| **Stage 1** | `experimental` | Standalone Pure-Rust TLS 1.3 & QUIC (RFC 9001/9369) provider passing bidirectional interop against reference `rustls`, OpenSSL 3.5+/4.x, and Go 1.24+ |
+| **Stage 1** | `experimental` | Standalone Pure-Rust TLS 1.3 & QUIC (RFC 9001/9369) provider passing bidirectional interop against reference `rustls`, OpenSSL 3.5+/4.x, and Go 1.25+ |
 | **Stage 2** | `hardened` | Adversarial reviews (M0–M5+), negative/downgrade testing, `cargo-fuzz` targets + deterministic fuzz smoke tests, zeroizing HKDF/nonces/ECDH/keys, and isolated Criterion benchmarks complete |
 | **Stage 3** (Current) | `pre-audit` | Verification-only Public WebPKI RSA (`rsa 0.10.0`) added under `AllowClassical`, audit scope & traceability package (`docs/AUDIT_SCOPE.md`) and release checklist (`docs/RELEASE_CHECKLIST.md`) ready; awaiting independent security audit |
 | **Stage 4** | `audited` | Independent cryptographic audit completed and critical/high findings resolved (`>= 1.0.0`) |
