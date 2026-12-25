@@ -12,6 +12,7 @@
 
 use aes::cipher::{BlockCipherEncrypt, BlockSizeUser, KeyInit as BlockKeyInit, consts::U16};
 use aes::{Aes128Enc, Aes256Enc};
+use aes_gcm::aead::consts::{U12, U16 as AeadU16};
 use aes_gcm::aead::{AeadInOut, KeyInit as AeadKeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use chacha20::cipher::{KeyIvInit, StreamCipherCore};
@@ -19,11 +20,11 @@ use chacha20::{ChaChaCore, R20, variants};
 use chacha20poly1305::ChaCha20Poly1305;
 use quantaegis_core::SecretBytes;
 use rustls::Error as RustlsError;
-use rustls::crypto::cipher::{AeadKey, Iv, NONCE_LEN, Nonce};
+use rustls::crypto::cipher::{AeadKey, Iv, NONCE_LEN};
 use rustls::quic::{self, Algorithm, HeaderProtectionKey, PacketKey, Suite, Tag};
 use zeroize::Zeroize;
 
-use crate::aead::TLS13_AES_128_GCM_SHA256_INNER;
+use crate::aead::{TLS13_AES_128_GCM_SHA256_INNER, derive_zeroizing_nonce, zeroizing_iv};
 
 const TAG_LEN: usize = 16;
 const SAMPLE_LEN: usize = 16;
@@ -78,12 +79,13 @@ impl Algorithm for QuicChaCha20Poly1305 {
     }
 
     fn header_protection_key(&self, key: AeadKey) -> Box<dyn HeaderProtectionKey> {
-        let Ok(arr) = <[u8; 32]>::try_from(key.as_ref()) else {
+        let key_bytes = key.as_ref();
+        if key_bytes.len() != 32 {
             return Box::new(InvalidHeaderProtectionKey);
-        };
-        Box::new(ChaCha20HeaderProtectionKey {
-            key: SecretBytes::new(arr),
-        })
+        }
+        let mut secret = SecretBytes::new([0u8; 32]);
+        secret.expose_secret_mut().copy_from_slice(key_bytes);
+        Box::new(ChaCha20HeaderProtectionKey { key: secret })
     }
 
     fn aead_key_len(&self) -> usize {
@@ -117,12 +119,6 @@ impl Algorithm for QuicAes128Gcm {
     }
 }
 
-fn zeroizing_iv(iv: &Iv) -> SecretBytes<NONCE_LEN> {
-    let mut raw = [0u8; NONCE_LEN];
-    raw.copy_from_slice(iv.as_ref());
-    SecretBytes::new(raw)
-}
-
 fn build_packet_key<C>(
     key: &AeadKey,
     iv: &Iv,
@@ -130,7 +126,7 @@ fn build_packet_key<C>(
     integrity_limit: u64,
 ) -> Box<dyn PacketKey>
 where
-    C: AeadInOut + AeadKeyInit + Send + Sync + 'static,
+    C: AeadInOut<NonceSize = U12, TagSize = AeadU16> + AeadKeyInit + Send + Sync + 'static,
 {
     match C::new_from_slice(key.as_ref()) {
         Ok(cipher) => Box::new(QuicPacketKey {
@@ -139,10 +135,7 @@ where
             confidentiality_limit,
             integrity_limit,
         }),
-        Err(_) => Box::new(InvalidPacketKey {
-            confidentiality_limit,
-            integrity_limit,
-        }),
+        Err(_) => Box::new(InvalidPacketKey),
     }
 }
 
@@ -165,29 +158,25 @@ struct QuicPacketKey<C> {
 
 impl<C> QuicPacketKey<C>
 where
-    C: AeadInOut + Send + Sync,
+    C: AeadInOut<NonceSize = U12, TagSize = AeadU16> + Send + Sync,
 {
     fn encrypt_with_nonce(
         &self,
-        nonce: &Nonce,
+        nonce: &SecretBytes<NONCE_LEN>,
         header: &[u8],
         payload: &mut [u8],
     ) -> Result<Tag, RustlsError> {
-        let nonce_arr = nonce
-            .0
-            .as_slice()
-            .try_into()
-            .map_err(|_| RustlsError::EncryptError)?;
         let tag = self
             .cipher
-            .encrypt_inout_detached(nonce_arr, header, payload.into())
+            .encrypt_inout_detached(nonce.expose_secret().into(), header, payload.into())
             .map_err(|_| RustlsError::EncryptError)?;
+        // `C::TagSize = U16` guarantees `tag.as_slice().len() == 16` at compile time.
         Ok(Tag::from(tag.as_slice()))
     }
 
     fn decrypt_with_nonce<'a>(
         &self,
-        nonce: &Nonce,
+        nonce: &SecretBytes<NONCE_LEN>,
         header: &[u8],
         payload: &'a mut [u8],
     ) -> Result<&'a [u8], RustlsError> {
@@ -196,16 +185,11 @@ where
         }
         let plain_len = payload.len() - TAG_LEN;
         let (ciphertext, tag_slice) = payload.split_at_mut(plain_len);
-        let nonce_arr = nonce
-            .0
-            .as_slice()
-            .try_into()
-            .map_err(|_| RustlsError::DecryptError)?;
         let tag = (&*tag_slice)
             .try_into()
             .map_err(|_| RustlsError::DecryptError)?;
         self.cipher
-            .decrypt_inout_detached(nonce_arr, header, ciphertext.into(), tag)
+            .decrypt_inout_detached(nonce.expose_secret().into(), header, ciphertext.into(), tag)
             .map_err(|_| RustlsError::DecryptError)?;
         Ok(&payload[..plain_len])
     }
@@ -213,7 +197,7 @@ where
 
 impl<C> PacketKey for QuicPacketKey<C>
 where
-    C: AeadInOut + Send + Sync,
+    C: AeadInOut<NonceSize = U12, TagSize = AeadU16> + Send + Sync,
 {
     fn encrypt_in_place(
         &self,
@@ -221,8 +205,7 @@ where
         header: &[u8],
         payload: &mut [u8],
     ) -> Result<Tag, RustlsError> {
-        let iv = Iv::from(*self.iv.expose_secret());
-        let nonce = Nonce::new(&iv, packet_number);
+        let nonce = derive_zeroizing_nonce(&self.iv, None, packet_number);
         self.encrypt_with_nonce(&nonce, header, payload)
     }
 
@@ -233,8 +216,7 @@ where
         header: &[u8],
         payload: &mut [u8],
     ) -> Result<Tag, RustlsError> {
-        let iv = Iv::from(*self.iv.expose_secret());
-        let nonce = Nonce::for_path(path_id, &iv, packet_number);
+        let nonce = derive_zeroizing_nonce(&self.iv, Some(path_id), packet_number);
         self.encrypt_with_nonce(&nonce, header, payload)
     }
 
@@ -244,8 +226,7 @@ where
         header: &[u8],
         payload: &'a mut [u8],
     ) -> Result<&'a [u8], RustlsError> {
-        let iv = Iv::from(*self.iv.expose_secret());
-        let nonce = Nonce::new(&iv, packet_number);
+        let nonce = derive_zeroizing_nonce(&self.iv, None, packet_number);
         self.decrypt_with_nonce(&nonce, header, payload)
     }
 
@@ -256,8 +237,7 @@ where
         header: &[u8],
         payload: &'a mut [u8],
     ) -> Result<&'a [u8], RustlsError> {
-        let iv = Iv::from(*self.iv.expose_secret());
-        let nonce = Nonce::for_path(path_id, &iv, packet_number);
+        let nonce = derive_zeroizing_nonce(&self.iv, Some(path_id), packet_number);
         self.decrypt_with_nonce(&nonce, header, payload)
     }
 
@@ -443,14 +423,21 @@ impl HeaderProtectionKey for ChaCha20HeaderProtectionKey {
 }
 
 /// Fail-closed packet key returned only if an invalid key length is passed to `packet_key`.
-struct InvalidPacketKey {
-    confidentiality_limit: u64,
-    integrity_limit: u64,
-}
+struct InvalidPacketKey;
 
 impl PacketKey for InvalidPacketKey {
     fn encrypt_in_place(
         &self,
+        _packet_number: u64,
+        _header: &[u8],
+        _payload: &mut [u8],
+    ) -> Result<Tag, RustlsError> {
+        Err(RustlsError::EncryptError)
+    }
+
+    fn encrypt_in_place_for_path(
+        &self,
+        _path_id: u32,
         _packet_number: u64,
         _header: &[u8],
         _payload: &mut [u8],
@@ -467,16 +454,26 @@ impl PacketKey for InvalidPacketKey {
         Err(RustlsError::DecryptError)
     }
 
+    fn decrypt_in_place_for_path<'a>(
+        &self,
+        _path_id: u32,
+        _packet_number: u64,
+        _header: &[u8],
+        _payload: &'a mut [u8],
+    ) -> Result<&'a [u8], RustlsError> {
+        Err(RustlsError::DecryptError)
+    }
+
     fn tag_len(&self) -> usize {
         TAG_LEN
     }
 
     fn confidentiality_limit(&self) -> u64 {
-        self.confidentiality_limit
+        0
     }
 
     fn integrity_limit(&self) -> u64 {
-        self.integrity_limit
+        0
     }
 }
 
@@ -581,5 +578,87 @@ mod tests {
             .decrypt_in_place_for_path(2, 12345, HEADER, &mut buf)
             .expect("multipath decrypt");
         assert_eq!(dec, PAYLOAD);
+    }
+
+    #[test]
+    fn zeroizing_nonce_matches_rustls_nonce_bit_for_bit() {
+        use rustls::crypto::cipher::Nonce;
+
+        let raw_iv = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98,
+        ];
+        let iv = Iv::from(raw_iv);
+        let z_iv = super::zeroizing_iv(&iv);
+
+        for pn in [0u64, 1, 654_360_564, u64::MAX] {
+            let expected = Nonce::new(&iv, pn);
+            let actual = super::derive_zeroizing_nonce(&z_iv, None, pn);
+            assert_eq!(actual.expose_secret(), &expected.0);
+
+            for path_id in [0u32, 1, 2, 0xDEAD_BEEF, u32::MAX] {
+                let expected_mp = Nonce::for_path(path_id, &iv, pn);
+                let actual_mp = super::derive_zeroizing_nonce(&z_iv, Some(path_id), pn);
+                assert_eq!(actual_mp.expose_secret(), &expected_mp.0);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_quic_keys_fail_closed_and_limits_match_rfc9001() {
+        use rustls::crypto::cipher::AeadKey;
+        use rustls::{Error as RustlsError, Side, quic::Version};
+
+        // 32-byte AeadKey passed to AES-128-GCM must produce fail-closed Invalid* keys with 0 limits.
+        let invalid_pk =
+            super::QUIC_AES_128_GCM.packet_key(AeadKey::from([0xAA; 32]), Iv::from([0xBB; 12]));
+        assert_eq!(invalid_pk.confidentiality_limit(), 0);
+        assert_eq!(invalid_pk.integrity_limit(), 0);
+        let mut buf = [0u8; 32];
+        assert!(matches!(
+            invalid_pk.encrypt_in_place(1, b"hdr", &mut buf),
+            Err(RustlsError::EncryptError)
+        ));
+        assert!(matches!(
+            invalid_pk.encrypt_in_place_for_path(2, 1, b"hdr", &mut buf),
+            Err(RustlsError::EncryptError)
+        ));
+        assert!(matches!(
+            invalid_pk.decrypt_in_place(1, b"hdr", &mut buf),
+            Err(RustlsError::DecryptError)
+        ));
+        assert!(matches!(
+            invalid_pk.decrypt_in_place_for_path(2, 1, b"hdr", &mut buf),
+            Err(RustlsError::DecryptError)
+        ));
+
+        let invalid_hp = super::QUIC_AES_128_GCM.header_protection_key(AeadKey::from([0xCC; 32]));
+        let mut first = 0x41u8;
+        let mut pn = [0x01, 0x02];
+        assert!(matches!(
+            invalid_hp.encrypt_in_place(&[0u8; 16], &mut first, &mut pn),
+            Err(RustlsError::EncryptError)
+        ));
+        assert!(matches!(
+            invalid_hp.decrypt_in_place(&[0u8; 16], &mut first, &mut pn),
+            Err(RustlsError::DecryptError)
+        ));
+
+        // Exact RFC 9001 Section 6.6 / Appendix B limits on valid packet keys.
+        let aes128 = super::QUIC_INITIAL_SUITE
+            .keys(b"limits-cid", Side::Client, Version::V1)
+            .local
+            .packet;
+        assert_eq!(aes128.confidentiality_limit(), 1 << 23);
+        assert_eq!(aes128.integrity_limit(), 1 << 52);
+
+        let aes256 =
+            super::QUIC_AES_256_GCM.packet_key(AeadKey::from([0x11; 32]), Iv::from([0x22; 12]));
+        assert_eq!(aes256.confidentiality_limit(), 1 << 23);
+        assert_eq!(aes256.integrity_limit(), 1 << 52);
+
+        let chacha = super::QUIC_CHACHA20_POLY1305
+            .packet_key(AeadKey::from([0x33; 32]), Iv::from([0x44; 12]));
+        assert_eq!(chacha.confidentiality_limit(), u64::MAX);
+        assert_eq!(chacha.integrity_limit(), 1 << 36);
     }
 }

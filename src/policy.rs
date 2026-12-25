@@ -4,6 +4,8 @@
 //! operations), [`TlsPolicy`] separates TLS-specific dimensions: key exchange, cipher suites,
 //! certificate/handshake authentication, session resumption, and 0-RTT early data.
 
+use rustls::CipherSuite;
+
 use crate::Error;
 
 /// Named TLS 1.3 security policy profiles.
@@ -186,6 +188,33 @@ impl TlsPolicy {
     pub const fn with_cipher_suites(mut self, cipher_suites: CipherSuitePolicy) -> Self {
         self.cipher_suites = cipher_suites;
         self
+    }
+
+    /// Verifies that a post-handshake negotiated TLS 1.3 / QUIC 1-RTT [`CipherSuite`] satisfies
+    /// this policy's cipher suite strength requirement.
+    ///
+    /// Under [`CipherSuitePolicy::Require256Bit`] and
+    /// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`], rejects
+    /// `TLS_AES_128_GCM_SHA256` (fail-closed defense against 1-RTT QUIC downgrade by a peer
+    /// server).
+    pub const fn verify_negotiated_cipher_suite(&self, suite: CipherSuite) -> Result<(), Error> {
+        match self.cipher_suites {
+            CipherSuitePolicy::AllowAes128Gcm => Ok(()),
+            CipherSuitePolicy::Require256Bit
+            | CipherSuitePolicy::Prefer256BitWithQuicInitialAes128 => {
+                if matches!(
+                    suite,
+                    CipherSuite::TLS13_AES_256_GCM_SHA384
+                        | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+                ) {
+                    Ok(())
+                } else {
+                    Err(Error::InvalidPolicy(
+                        "negotiated 1-RTT cipher suite violates 256-bit TlsPolicy requirement",
+                    ))
+                }
+            }
+        }
     }
 
     /// Validates that all policy dimensions are internally consistent and fail-closed.

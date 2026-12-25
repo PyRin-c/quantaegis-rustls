@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use rustls::client::{KeyShareSelection, KeyShareSelector, Resumption};
 use rustls::crypto::{CryptoProvider, KeyProvider, SupportedKxGroup};
-use rustls::server::{NoServerSessionStorage, ProducesTickets, WebPkiClientVerifier};
+use rustls::server::{
+    ClientHello, NoServerSessionStorage, ProducesTickets, ResolvesServerCert, WebPkiClientVerifier,
+};
+use rustls::sign::CertifiedKey;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, RootCertStore, ServerConfig, SignatureScheme};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -13,7 +16,9 @@ use crate::Error;
 use crate::aead::cipher_suites_for_policy;
 use crate::key_provider::{PqcOnlyKeyProvider, QuantAegisKeyProvider};
 use crate::kx::kx_groups_for_policy;
-use crate::policy::{CertificatePolicy, ResumptionPolicy, TlsPolicy, TlsProfile};
+use crate::policy::{
+    CertificatePolicy, CipherSuitePolicy, ResumptionPolicy, TlsPolicy, TlsProfile,
+};
 use crate::random::OsSecureRandom;
 use crate::signature::{ALL_SUPPORTED_ALGORITHMS, signature_algorithms_for_policy};
 
@@ -74,16 +79,27 @@ pub fn apply_policy_to_client_config(
     Ok(())
 }
 
-/// Applies non-provider TLS 1.3 policy invariants (`max_early_data_size`, `session_storage`,
-/// stateless `ticketer`, `send_tls13_tickets`, and `max_tls13_tickets`) to a finalized
-/// [`ServerConfig`], after verifying that `config.crypto_provider()` does not permit algorithms
-/// forbidden by `policy`.
+/// Applies non-provider TLS 1.3 policy invariants (`max_early_data_size`, `send_half_rtt_data`,
+/// `ignore_client_order`, `session_storage`, stateless `ticketer`, `send_tls13_tickets`,
+/// `max_tls13_tickets`, and in-handshake 256-bit suite enforcement under
+/// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`]) to a finalized [`ServerConfig`],
+/// after verifying that `config.crypto_provider()` does not permit algorithms forbidden by
+/// `policy`.
 pub fn apply_policy_to_server_config(
     policy: &TlsPolicy,
     config: &mut ServerConfig,
 ) -> Result<(), Error> {
     validate_provider_matches_policy(policy, config.crypto_provider())?;
     config.max_early_data_size = 0;
+    config.send_half_rtt_data = false;
+    config.ignore_client_order = true;
+    if matches!(
+        policy.cipher_suites(),
+        CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
+    ) {
+        let inner = Arc::clone(&config.cert_resolver);
+        config.cert_resolver = Arc::new(Require256BitOfferCertResolver(inner));
+    }
     if matches!(policy.resumption(), ResumptionPolicy::Disabled) {
         config.session_storage = Arc::new(NoServerSessionStorage {});
         config.ticketer = Arc::new(DisabledTicketer);
@@ -145,6 +161,28 @@ fn validate_provider_matches_policy(
 }
 
 #[derive(Debug)]
+struct Require256BitOfferCertResolver(Arc<dyn ResolvesServerCert>);
+
+impl ResolvesServerCert for Require256BitOfferCertResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let offers_256_bit = client_hello.cipher_suites().iter().any(|cs| {
+            matches!(
+                *cs,
+                CipherSuite::TLS13_AES_256_GCM_SHA384 | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+            )
+        });
+        if !offers_256_bit {
+            return None;
+        }
+        self.0.resolve(client_hello)
+    }
+
+    fn only_raw_public_keys(&self) -> bool {
+        self.0.only_raw_public_keys()
+    }
+}
+
+#[derive(Debug)]
 struct DisabledTicketer;
 
 impl ProducesTickets for DisabledTicketer {
@@ -165,8 +203,19 @@ impl ProducesTickets for DisabledTicketer {
     }
 }
 
-/// Builds a TLS 1.3-only [`ClientConfig`] configured with `policy` and `roots` (no client auth).
-pub fn client_config_with_roots(
+fn reject_quic_only_policy_for_tcp_tls(policy: &TlsPolicy) -> Result<(), Error> {
+    if matches!(
+        policy.cipher_suites(),
+        CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
+    ) {
+        return Err(Error::InvalidPolicy(
+            "TlsPolicy::for_quic() / Prefer256BitWithQuicInitialAes128 is only valid for QUIC; use quic_*_config_* helpers or a non-QUIC TlsPolicy for TCP-TLS",
+        ));
+    }
+    Ok(())
+}
+
+fn build_client_config_with_roots(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, Error> {
@@ -179,9 +228,7 @@ pub fn client_config_with_roots(
     Ok(config)
 }
 
-/// Builds a TLS 1.3-only mTLS [`ClientConfig`] configured with `policy`, server `roots`, and a
-/// client certificate chain + private key.
-pub fn client_config_with_roots_and_client_auth(
+fn build_client_config_with_roots_and_client_auth(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
     client_cert_chain: Vec<CertificateDer<'static>>,
@@ -196,9 +243,7 @@ pub fn client_config_with_roots_and_client_auth(
     Ok(config)
 }
 
-/// Builds a TLS 1.3-only [`ServerConfig`] configured with `policy`, `cert_chain`, and `key_der`
-/// (no client auth).
-pub fn server_config_with_single_cert(
+fn build_server_config_with_single_cert(
     policy: &TlsPolicy,
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
@@ -212,12 +257,7 @@ pub fn server_config_with_single_cert(
     Ok(config)
 }
 
-/// Builds a TLS 1.3-only mTLS [`ServerConfig`] configured with `policy`, mandatory client
-/// certificate verification against `client_roots`, and the server certificate chain + private key.
-///
-/// Client certificates are verified under the same policy-filtered provider (so under
-/// [`TlsPolicy::pqc_strict`], classical client certificates are rejected automatically).
-pub fn server_config_with_client_auth(
+fn build_server_config_with_client_auth(
     policy: &TlsPolicy,
     client_roots: impl Into<Arc<RootCertStore>>,
     cert_chain: Vec<CertificateDer<'static>>,
@@ -239,31 +279,102 @@ pub fn server_config_with_client_auth(
     Ok(config)
 }
 
+/// Builds a TCP TLS 1.3-only [`ClientConfig`] configured with `policy` and `roots` (no client
+/// auth).
+///
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies so strict
+/// TCP-TLS configurations never silently permit `TLS_AES_128_GCM_SHA256`.
+pub fn client_config_with_roots(
+    policy: &TlsPolicy,
+    roots: impl Into<Arc<RootCertStore>>,
+) -> Result<ClientConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_client_config_with_roots(policy, roots)
+}
+
+/// Builds a TCP TLS 1.3-only mTLS [`ClientConfig`] configured with `policy`, server `roots`, and
+/// a client certificate chain + private key.
+///
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies.
+pub fn client_config_with_roots_and_client_auth(
+    policy: &TlsPolicy,
+    roots: impl Into<Arc<RootCertStore>>,
+    client_cert_chain: Vec<CertificateDer<'static>>,
+    client_key_der: PrivateKeyDer<'static>,
+) -> Result<ClientConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_client_config_with_roots_and_client_auth(policy, roots, client_cert_chain, client_key_der)
+}
+
+/// Builds a TCP TLS 1.3-only [`ServerConfig`] configured with `policy`, `cert_chain`, and
+/// `key_der` (no client auth).
+///
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies.
+pub fn server_config_with_single_cert(
+    policy: &TlsPolicy,
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<ServerConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_server_config_with_single_cert(policy, cert_chain, key_der)
+}
+
+/// Builds a TCP TLS 1.3-only mTLS [`ServerConfig`] configured with `policy`, mandatory client
+/// certificate verification against `client_roots`, and the server certificate chain + private key.
+///
+/// Client certificates are verified under the same policy-filtered provider (so under
+/// [`TlsPolicy::pqc_strict`], classical client certificates are rejected automatically).
+/// Rejects QUIC-only [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] policies.
+pub fn server_config_with_client_auth(
+    policy: &TlsPolicy,
+    client_roots: impl Into<Arc<RootCertStore>>,
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<ServerConfig, Error> {
+    reject_quic_only_policy_for_tcp_tls(policy)?;
+    build_server_config_with_client_auth(policy, client_roots, cert_chain, key_der)
+}
+
 /// Builds a QUIC-validated TLS 1.3 [`ClientConfig`] configured with `policy` and `roots`
 /// (no client auth).
 ///
 /// Requires a QUIC-compatible policy (e.g., [`TlsPolicy::compatible`],
 /// `TlsPolicy::hybrid_required().for_quic()`, or `TlsPolicy::pqc_strict().for_quic()`) and
 /// verifies QUIC readiness via [`ClientConfig::check_quic`].
+///
+/// # Security Notes (RFC 9001)
+/// - Configure `config.alpn_protocols` (e.g., `vec![b"h3".to_vec()]`) per RFC 9001 §8.1 before
+///   connecting to standard QUIC peers.
+/// - Because `rustls 0.23` shares `CryptoProvider::cipher_suites` between RFC 9001 §5.2 Initial
+///   packets and 1-RTT negotiation, call [`verify_quic_connection_policy`] (or
+///   [`TlsPolicy::verify_negotiated_cipher_suite`]) after handshake completion to reject peer
+///   servers that select `TLS_AES_128_GCM_SHA256` under a 256-bit `.for_quic()` policy.
 pub fn quic_client_config_with_roots(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
 ) -> Result<ClientConfig, Error> {
-    let config = client_config_with_roots(policy, roots)?;
+    let config = build_client_config_with_roots(policy, roots)?;
     let _initial = config.check_quic()?;
     Ok(config)
 }
 
 /// Builds a QUIC-validated TLS 1.3 mTLS [`ClientConfig`] configured with `policy`, server `roots`,
 /// and a client certificate chain + private key.
+///
+/// See [`quic_client_config_with_roots`] for RFC 9001 §8.1 ALPN and post-handshake
+/// [`verify_quic_connection_policy`] verification guidance.
 pub fn quic_client_config_with_roots_and_client_auth(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
     client_cert_chain: Vec<CertificateDer<'static>>,
     client_key_der: PrivateKeyDer<'static>,
 ) -> Result<ClientConfig, Error> {
-    let config =
-        client_config_with_roots_and_client_auth(policy, roots, client_cert_chain, client_key_der)?;
+    let config = build_client_config_with_roots_and_client_auth(
+        policy,
+        roots,
+        client_cert_chain,
+        client_key_der,
+    )?;
     let _initial = config.check_quic()?;
     Ok(config)
 }
@@ -271,32 +382,65 @@ pub fn quic_client_config_with_roots_and_client_auth(
 /// Builds a QUIC-validated TLS 1.3 [`ServerConfig`] configured with `policy`, `cert_chain`, and
 /// `key_der` (no client auth).
 ///
-/// Sets `ignore_client_order = true` so 256-bit suites take server precedence over the RFC 9001
-/// §5.2 Initial `TLS_AES_128_GCM_SHA256` suite, and verifies QUIC readiness via
-/// [`ServerConfig::quic_initial_suite`].
+/// Enforces `ignore_client_order = true`, `send_half_rtt_data = false`, and (under
+/// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`]) rejects `ClientHello` messages that
+/// omit all 256-bit cipher suites so 1-RTT traffic cannot be downgraded to `TLS_AES_128_GCM_SHA256`.
+/// Verifies QUIC readiness via [`ServerConfig::quic_initial_suite`].
+///
+/// Configure `config.alpn_protocols` (e.g., `vec![b"h3".to_vec()]`) per RFC 9001 §8.1 before
+/// accepting connections from standard QUIC peers.
 pub fn quic_server_config_with_single_cert(
     policy: &TlsPolicy,
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
 ) -> Result<ServerConfig, Error> {
-    let mut config = server_config_with_single_cert(policy, cert_chain, key_der)?;
-    config.ignore_client_order = true;
+    let config = build_server_config_with_single_cert(policy, cert_chain, key_der)?;
     let _initial = config.quic_initial_suite()?;
     Ok(config)
 }
 
 /// Builds a QUIC-validated TLS 1.3 mTLS [`ServerConfig`] configured with `policy`, mandatory
 /// client certificate verification against `client_roots`, and the server certificate chain + key.
+///
+/// # Security Notes (RFC 9001 §4.4 & §8.1)
+/// - **Do NOT transmit 1-RTT server application data until `!conn.is_handshaking()`**. Under
+///   `rustls 0.23`, `ServerConnection::write_hs` emits `KeyChange::OneRtt` after Server `Finished`
+///   and *before* client `Certificate` / `CertificateVerify` / `Finished` are verified.
+/// - Configure `config.alpn_protocols` per RFC 9001 §8.1 before accepting connections.
 pub fn quic_server_config_with_client_auth(
     policy: &TlsPolicy,
     client_roots: impl Into<Arc<RootCertStore>>,
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
 ) -> Result<ServerConfig, Error> {
-    let mut config = server_config_with_client_auth(policy, client_roots, cert_chain, key_der)?;
-    config.ignore_client_order = true;
+    let config = build_server_config_with_client_auth(policy, client_roots, cert_chain, key_der)?;
     let _initial = config.quic_initial_suite()?;
     Ok(config)
+}
+
+/// Verifies post-handshake QUIC connection parameters against `policy`.
+///
+/// Fails closed if the handshake is still incomplete, if no cipher suite was negotiated, or if
+/// the negotiated 1-RTT cipher suite violates [`TlsPolicy::verify_negotiated_cipher_suite`]
+/// (e.g., a peer server selecting `TLS_AES_128_GCM_SHA256` under
+/// `TlsPolicy::pqc_strict().for_quic()`).
+pub fn verify_quic_connection_policy(
+    policy: &TlsPolicy,
+    conn: &rustls::quic::Connection,
+) -> Result<(), Error> {
+    policy.validate()?;
+    if conn.is_handshaking() {
+        return Err(Error::InvalidPolicy(
+            "QUIC handshake is not yet complete; cannot verify negotiated policy",
+        ));
+    }
+    let suite = conn
+        .negotiated_cipher_suite()
+        .ok_or(Error::InvalidPolicy(
+            "QUIC connection has no negotiated cipher suite",
+        ))?
+        .suite();
+    policy.verify_negotiated_cipher_suite(suite)
 }
 
 /// Secret-free diagnostic summary of the effective cryptographic configuration for a [`TlsPolicy`].

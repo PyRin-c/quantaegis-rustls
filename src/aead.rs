@@ -4,6 +4,7 @@
 //! enabled). Strictly follows RFC 8446 / RFC 9846 record framing and confidentiality limits,
 //! and wires RFC 9001 QUIC packet/header protection via [`crate::quic`].
 
+use aes_gcm::aead::consts::{U12, U16};
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use chacha20poly1305::ChaCha20Poly1305;
@@ -11,8 +12,8 @@ use quantaegis_core::SecretBytes;
 use rustls::crypto::CipherSuiteCommon;
 use rustls::crypto::cipher::{
     AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, MessageDecrypter, MessageEncrypter,
-    NONCE_LEN, Nonce, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
-    Tls13AeadAlgorithm, UnsupportedOperationError, make_tls13_aad,
+    NONCE_LEN, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload, Tls13AeadAlgorithm,
+    UnsupportedOperationError, make_tls13_aad,
 };
 use rustls::{
     CipherSuite, ConnectionTrafficSecrets, ContentType, Error as RustlsError, ProtocolVersion,
@@ -183,15 +184,41 @@ impl Tls13AeadAlgorithm for Aes128GcmAead {
     }
 }
 
-fn zeroizing_iv(iv: &Iv) -> SecretBytes<NONCE_LEN> {
-    let mut raw = [0u8; NONCE_LEN];
-    raw.copy_from_slice(iv.as_ref());
-    SecretBytes::new(raw)
+/// Copies a 12-byte static IV directly into a zeroizing [`SecretBytes`] without leaving an
+/// intermediate unzeroized stack array behind.
+#[inline]
+pub(crate) fn zeroizing_iv(iv: &Iv) -> SecretBytes<NONCE_LEN> {
+    let mut secret = SecretBytes::new([0u8; NONCE_LEN]);
+    secret.expose_secret_mut().copy_from_slice(iv.as_ref());
+    secret
+}
+
+/// Derives a TLS 1.3 or QUIC (single-path or multipath) 12-byte per-record/packet nonce directly
+/// inside a zeroizing [`SecretBytes`] without materializing unzeroized `rustls::crypto::cipher::Iv`
+/// or `Nonce` stack copies.
+#[inline]
+pub(crate) fn derive_zeroizing_nonce(
+    iv: &SecretBytes<NONCE_LEN>,
+    path_id: Option<u32>,
+    seq_or_pn: u64,
+) -> SecretBytes<NONCE_LEN> {
+    let mut nonce = SecretBytes::new([0u8; NONCE_LEN]);
+    let dst = nonce.expose_secret_mut();
+    dst.copy_from_slice(iv.expose_secret());
+    if let Some(pid) = path_id {
+        for (d, b) in dst[..4].iter_mut().zip(pid.to_be_bytes()) {
+            *d ^= b;
+        }
+    }
+    for (d, b) in dst[4..].iter_mut().zip(seq_or_pn.to_be_bytes()) {
+        *d ^= b;
+    }
+    nonce
 }
 
 fn build_encrypter<C>(key: &AeadKey, iv: &Iv) -> Box<dyn MessageEncrypter>
 where
-    C: AeadInOut + KeyInit + Send + Sync + 'static,
+    C: AeadInOut<NonceSize = U12, TagSize = U16> + KeyInit + Send + Sync + 'static,
 {
     match C::new_from_slice(key.as_ref()) {
         Ok(cipher) => Box::new(Tls13Cipher {
@@ -204,7 +231,7 @@ where
 
 fn build_decrypter<C>(key: &AeadKey, iv: &Iv) -> Box<dyn MessageDecrypter>
 where
-    C: AeadInOut + KeyInit + Send + Sync + 'static,
+    C: AeadInOut<NonceSize = U12, TagSize = U16> + KeyInit + Send + Sync + 'static,
 {
     match C::new_from_slice(key.as_ref()) {
         Ok(cipher) => Box::new(Tls13Cipher {
@@ -220,17 +247,9 @@ struct Tls13Cipher<C> {
     iv: SecretBytes<NONCE_LEN>,
 }
 
-impl<C> Tls13Cipher<C> {
-    #[inline]
-    fn nonce(&self, seq: u64) -> Nonce {
-        let iv = Iv::from(*self.iv.expose_secret());
-        Nonce::new(&iv, seq)
-    }
-}
-
 impl<C> MessageEncrypter for Tls13Cipher<C>
 where
-    C: AeadInOut + Send + Sync,
+    C: AeadInOut<NonceSize = U12, TagSize = U16> + Send + Sync,
 {
     fn encrypt(
         &mut self,
@@ -242,17 +261,12 @@ where
         payload.extend_from_chunks(&msg.payload);
         payload.extend_from_slice(&msg.typ.to_array());
 
-        let nonce = self.nonce(seq);
+        let nonce = derive_zeroizing_nonce(&self.iv, None, seq);
         let aad = make_tls13_aad(total_len);
-        let nonce_bytes = nonce
-            .0
-            .as_slice()
-            .try_into()
-            .map_err(|_| RustlsError::EncryptError)?;
 
         let tag = self
             .cipher
-            .encrypt_inout_detached(nonce_bytes, &aad, payload.as_mut().into())
+            .encrypt_inout_detached(nonce.expose_secret().into(), &aad, payload.as_mut().into())
             .map_err(|_| RustlsError::EncryptError)?;
         payload.extend_from_slice(tag.as_slice());
 
@@ -271,7 +285,7 @@ where
 
 impl<C> MessageDecrypter for Tls13Cipher<C>
 where
-    C: AeadInOut + Send + Sync,
+    C: AeadInOut<NonceSize = U12, TagSize = U16> + Send + Sync,
 {
     fn decrypt<'a>(
         &mut self,
@@ -284,12 +298,7 @@ where
         }
 
         let aad = make_tls13_aad(payload.len());
-        let nonce = self.nonce(seq);
-        let nonce_bytes = nonce
-            .0
-            .as_slice()
-            .try_into()
-            .map_err(|_| RustlsError::DecryptError)?;
+        let nonce = derive_zeroizing_nonce(&self.iv, None, seq);
 
         let plain_len = payload.len() - TAG_LEN;
         let (ciphertext, tag_slice) = payload.split_at_mut(plain_len);
@@ -298,7 +307,7 @@ where
             .map_err(|_| RustlsError::DecryptError)?;
 
         self.cipher
-            .decrypt_inout_detached(nonce_bytes, &aad, ciphertext.into(), tag)
+            .decrypt_inout_detached(nonce.expose_secret().into(), &aad, ciphertext.into(), tag)
             .map_err(|_| RustlsError::DecryptError)?;
 
         payload.truncate(plain_len);

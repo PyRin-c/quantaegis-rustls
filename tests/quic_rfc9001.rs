@@ -6,20 +6,28 @@
 use std::sync::Arc;
 
 use quantaegis_ml_dsa::MlDsa65;
-use quantaegis_rustls::aead::{TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256};
+use quantaegis_rustls::aead::{
+    TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
+};
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
 use quantaegis_rustls::{
-    OsSecureRandom, QUIC_INITIAL_SUITE, TlsPolicy, capabilities, quic_client_config_with_roots,
-    quic_server_config_with_single_cert,
+    OsSecureRandom, QUIC_INITIAL_SUITE, TlsPolicy, capabilities, client_config_with_roots,
+    client_config_with_roots_and_client_auth, provider_with_policy, quic_client_config_with_roots,
+    quic_client_config_with_roots_and_client_auth, quic_server_config_with_client_auth,
+    quic_server_config_with_single_cert, server_config_with_client_auth,
+    server_config_with_single_cert, verify_quic_connection_policy,
 };
-use rustls::crypto::SupportedKxGroup;
 use rustls::crypto::cipher::{AeadKey, Iv};
 use rustls::crypto::tls13::{Hkdf, OkmBlock};
+use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::quic::{
-    ClientConnection as QuicClientConnection, KeyChange, Keys,
+    ClientConnection as QuicClientConnection, Connection as QuicConnection, KeyChange, Keys,
     ServerConnection as QuicServerConnection, Space, Version,
 };
-use rustls::{CipherSuite, Error as RustlsError, NamedGroup, PeerMisbehaved, RootCertStore, Side};
+use rustls::{
+    CipherSuite, ClientConfig, Error as RustlsError, NamedGroup, PeerMisbehaved, RootCertStore,
+    Side,
+};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 
 // ---------------------------------------------------------------------------
@@ -140,6 +148,7 @@ fn rfc9369_v2_aes128_initial_packet_kat() {
         0xd1, 0x6b, 0x33, 0x43, 0xcf, 0x00, 0x08, 0xf0, 0x67, 0xa5, 0x50, 0x2a, 0x42, 0x62, 0xb5,
         0x00, 0x40, 0x75, 0x00, 0x01,
     ];
+    let orig_payload = server_payload;
     let tag = server
         .local
         .packet
@@ -172,6 +181,38 @@ fn rfc9369_v2_aes128_initial_packet_kat() {
         0x3e, 0x2c, 0x43, 0xed, 0xd9, 0xce, 0x7c, 0xa8, 0x4b, 0xed, 0x85, 0x21, 0xe2, 0xe1, 0x40,
     ];
     assert_eq!(server_packet.as_slice(), expected_server_packet.as_slice());
+
+    // Client-side Long-Header unmasking using a realistic 4-byte wire slice (`packet[18..22]`)
+    // where `pn_len == 2`: trailing ciphertext bytes `packet[20..22]` MUST remain untouched.
+    let client = Keys::initial(
+        Version::V2,
+        QUIC_INITIAL_SUITE.suite,
+        QUIC_INITIAL_SUITE.quic,
+        &icid,
+        Side::Client,
+    );
+    let orig_trailing_ct = [server_packet[20], server_packet[21]];
+    let sample = server_packet[22..38].to_vec();
+    let (first_slice, rest) = server_packet.split_at_mut(1);
+    client
+        .remote
+        .header
+        .decrypt_in_place(&sample, &mut first_slice[0], &mut rest[17..21])
+        .expect("long-header hp decrypt with 4-byte wire pn slice");
+    assert_eq!(first_slice[0], 0xd1);
+    assert_eq!(&server_packet[18..20], &[0x00, 0x01]);
+    assert_eq!(
+        [server_packet[20], server_packet[21]],
+        orig_trailing_ct,
+        "bytes past pn_len must not be modified during unmasking"
+    );
+    let (hdr, ct_tag) = server_packet.split_at_mut(20);
+    let dec = client
+        .remote
+        .packet
+        .decrypt_in_place(1, hdr, ct_tag)
+        .expect("long-header initial payload decrypt");
+    assert_eq!(dec, orig_payload.as_slice());
 }
 
 #[test]
@@ -218,30 +259,34 @@ fn rfc9001_key_update_and_multipath_roundtrip() {
         ]
     );
 
-    // Multipath QUIC path-id isolation check via public Keys::initial (AES-128-GCM)
-    // and 256-bit suites (exact picoquic KAT is also covered in src/quic.rs unit tests).
-    let init = QUIC_INITIAL_SUITE.keys(b"multipath-cid", Side::Client, Version::V1);
-    let mut buf = b"The quick brown fox jumps over the lazy dog".to_vec();
-    let tag = init
+    // Multipath QUIC path-id isolation check across AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305
+    // (exact picoquic KAT is covered in src/quic.rs unit tests).
+    let aes128_mp = QUIC_INITIAL_SUITE
+        .keys(b"multipath-cid", Side::Client, Version::V1)
         .local
-        .packet
-        .encrypt_in_place_for_path(2, 12345, b"This is a test", &mut buf)
-        .expect("multipath encrypt");
-    buf.extend_from_slice(tag.as_ref());
+        .packet;
+    let aes256_mp =
+        QUIC_AES_256_GCM.packet_key(AeadKey::from([0x51u8; 32]), Iv::from([0x12u8; 12]));
+    let chacha_mp =
+        QUIC_CHACHA20_POLY1305.packet_key(AeadKey::from([0x62u8; 32]), Iv::from([0x34u8; 12]));
 
-    let mut wrong_path = buf.clone();
-    assert!(matches!(
-        init.local
-            .packet
-            .decrypt_in_place_for_path(3, 12345, b"This is a test", &mut wrong_path),
-        Err(RustlsError::DecryptError)
-    ));
-    let dec = init
-        .local
-        .packet
-        .decrypt_in_place_for_path(2, 12345, b"This is a test", &mut buf)
-        .expect("multipath decrypt");
-    assert_eq!(dec, b"The quick brown fox jumps over the lazy dog");
+    for pk in [aes128_mp, aes256_mp, chacha_mp] {
+        let mut buf = b"The quick brown fox jumps over the lazy dog".to_vec();
+        let tag = pk
+            .encrypt_in_place_for_path(2, 12345, b"This is a test", &mut buf)
+            .expect("multipath encrypt");
+        buf.extend_from_slice(tag.as_ref());
+
+        let mut wrong_path = buf.clone();
+        assert!(matches!(
+            pk.decrypt_in_place_for_path(3, 12345, b"This is a test", &mut wrong_path),
+            Err(RustlsError::DecryptError)
+        ));
+        let dec = pk
+            .decrypt_in_place_for_path(2, 12345, b"This is a test", &mut buf)
+            .expect("multipath decrypt");
+        assert_eq!(dec, b"The quick brown fox jumps over the lazy dog");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +331,11 @@ fn chacha20_header_protection_handles_u32_max_counter_and_atomic_errors() {
                     .is_err()
             );
             assert_eq!((f, p), (0x41, [0xAA, 0xBB]));
+            assert!(
+                hp.decrypt_in_place(&vec![0u8; bad_sample_len], &mut f, &mut p)
+                    .is_err()
+            );
+            assert_eq!((f, p), (0x41, [0xAA, 0xBB]));
         }
 
         // first & 0x03 == 3 => pn_len = 4, but buffer only has 2 bytes -> atomic Err
@@ -297,7 +347,21 @@ fn chacha20_header_protection_handles_u32_max_counter_and_atomic_errors() {
         );
         assert_eq!((f, short_pn), (0x43, [0xAA, 0xBB]));
 
-        // Empty or 5-byte pn buffer -> atomic Err
+        // Decrypt path: craft a protected header byte whose unmasked pn_len == 4, then pass
+        // a 2-byte pn buffer -> MUST fail atomically without modifying `f` or `short_pn`.
+        let mut protected_f = 0x43u8;
+        let mut dummy_pn = [0u8; 4];
+        hp.encrypt_in_place(&[0x55u8; 16], &mut protected_f, &mut dummy_pn)
+            .expect("setup protected header");
+        let saved_f = protected_f;
+        let mut short_dec_pn = [0xCCu8, 0xDD];
+        assert!(
+            hp.decrypt_in_place(&[0x55u8; 16], &mut protected_f, &mut short_dec_pn)
+                .is_err()
+        );
+        assert_eq!((protected_f, short_dec_pn), (saved_f, [0xCC, 0xDD]));
+
+        // Empty or 5-byte pn buffer -> atomic Err on both encrypt and decrypt
         let mut f = 0x40u8;
         let mut empty_pn = [];
         assert!(
@@ -305,9 +369,19 @@ fn chacha20_header_protection_handles_u32_max_counter_and_atomic_errors() {
                 .is_err()
         );
         assert_eq!(f, 0x40);
+        assert!(
+            hp.decrypt_in_place(&[0x55u8; 16], &mut f, &mut empty_pn)
+                .is_err()
+        );
+        assert_eq!(f, 0x40);
         let mut long_pn = [1u8, 2, 3, 4, 5];
         assert!(
             hp.encrypt_in_place(&[0x55u8; 16], &mut f, &mut long_pn)
+                .is_err()
+        );
+        assert_eq!((f, long_pn), (0x40, [1, 2, 3, 4, 5]));
+        assert!(
+            hp.decrypt_in_place(&[0x55u8; 16], &mut f, &mut long_pn)
                 .is_err()
         );
         assert_eq!((f, long_pn), (0x40, [1, 2, 3, 4, 5]));
@@ -760,4 +834,291 @@ fn quic_read_hs_in_space_rejects_cross_epoch_fragment() {
         err,
         RustlsError::PeerMisbehaved(PeerMisbehaved::KeyEpochWithPendingFragment)
     ));
+}
+
+#[test]
+fn quic_policy_boundaries_prevent_tcp_leak_and_aes128_downgrade() {
+    let (roots, chain, key) = build_mldsa65_test_pki();
+    let quic_policy = TlsPolicy::pqc_strict().for_quic();
+
+    // HIGH-2: TCP-TLS builders MUST reject `.for_quic()` policies.
+    assert!(client_config_with_roots(&quic_policy, roots.clone()).is_err());
+    assert!(
+        client_config_with_roots_and_client_auth(
+            &quic_policy,
+            roots.clone(),
+            chain.clone(),
+            key.clone_key()
+        )
+        .is_err()
+    );
+    assert!(server_config_with_single_cert(&quic_policy, chain.clone(), key.clone_key()).is_err());
+    assert!(
+        server_config_with_client_auth(&quic_policy, roots.clone(), chain.clone(), key.clone_key())
+            .is_err()
+    );
+
+    // HIGH-1: Malicious QUIC client offering ONLY TLS_AES_128_GCM_SHA256 MUST be rejected
+    // in-handshake by a `PqcStrict.for_quic()` server (no silent 1-RTT downgrade).
+    let aes128_only_provider = Arc::new(CryptoProvider {
+        cipher_suites: vec![TLS13_AES_128_GCM_SHA256],
+        ..provider_with_policy(&quic_policy).expect("pqc_strict quic provider")
+    });
+    let malicious_client_cfg = Arc::new(
+        ClientConfig::builder_with_provider(aes128_only_provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("tls13")
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth(),
+    );
+    let strict_server_cfg = Arc::new(
+        quic_server_config_with_single_cert(&quic_policy, chain.clone(), key.clone_key())
+            .expect("quic server"),
+    );
+
+    let mut client = QuicClientConnection::new(
+        malicious_client_cfg,
+        Version::V1,
+        ServerName::try_from("localhost").expect("dns"),
+        vec![],
+    )
+    .expect("client");
+    let mut server =
+        QuicServerConnection::new(strict_server_cfg, Version::V1, vec![]).expect("srv");
+
+    let mut ch = Vec::new();
+    let _ = client.write_hs(&mut ch);
+    assert!(server.read_hs_in_space(&ch, Space::Initial).is_err());
+
+    // Post-handshake policy helper rejects AES-128-GCM under strict `.for_quic()` policies.
+    assert!(
+        quic_policy
+            .verify_negotiated_cipher_suite(CipherSuite::TLS13_AES_128_GCM_SHA256)
+            .is_err()
+    );
+    assert!(
+        quic_policy
+            .verify_negotiated_cipher_suite(CipherSuite::TLS13_AES_256_GCM_SHA384)
+            .is_ok()
+    );
+    assert!(
+        quic_policy
+            .verify_negotiated_cipher_suite(CipherSuite::TLS13_CHACHA20_POLY1305_SHA256)
+            .is_ok()
+    );
+}
+
+#[allow(clippy::too_many_lines)]
+#[test]
+fn quic_mtls_and_alpn_negotiation_under_pqc_strict() {
+    let (roots, server_chain, server_key) = build_mldsa65_test_pki();
+    // Reuse the same ML-DSA-65 CA to issue a client auth certificate (EKU clientAuth).
+    let (client_roots, client_chain, client_key) = build_mldsa65_client_auth_pki();
+
+    let quic_policy = TlsPolicy::pqc_strict().for_quic();
+
+    // Positive mTLS QUIC v1 + ALPN "h3"
+    let mut client_cfg = quic_client_config_with_roots_and_client_auth(
+        &quic_policy,
+        roots.clone(),
+        client_chain,
+        client_key,
+    )
+    .expect("quic mtls client");
+    client_cfg.alpn_protocols = vec![b"h3".to_vec()];
+    let mut server_cfg = quic_server_config_with_client_auth(
+        &quic_policy,
+        client_roots.clone(),
+        server_chain.clone(),
+        server_key.clone_key(),
+    )
+    .expect("quic mtls server");
+    server_cfg.alpn_protocols = vec![b"h3".to_vec()];
+
+    let mut client = QuicClientConnection::new(
+        Arc::new(client_cfg),
+        Version::V1,
+        ServerName::try_from("localhost").expect("dns"),
+        vec![],
+    )
+    .expect("client");
+    let mut server =
+        QuicServerConnection::new(Arc::new(server_cfg), Version::V1, vec![]).expect("server");
+
+    let mut c_space = Space::Initial;
+    let mut s_space = Space::Initial;
+    for _ in 0..32 {
+        let mut progressed = false;
+        let mut c_buf = Vec::new();
+        let c_kc = client.write_hs(&mut c_buf);
+        if !c_buf.is_empty() {
+            progressed = true;
+            server
+                .read_hs_in_space(&c_buf, c_space)
+                .expect("srv read mtls");
+        }
+        if matches!(c_kc, Some(KeyChange::Handshake { .. })) {
+            progressed = true;
+            c_space = Space::Handshake;
+        }
+        let mut s_buf = Vec::new();
+        let s_kc = server.write_hs(&mut s_buf);
+        if !s_buf.is_empty() {
+            progressed = true;
+            client
+                .read_hs_in_space(&s_buf, s_space)
+                .expect("cli read mtls");
+        }
+        if matches!(s_kc, Some(KeyChange::Handshake { .. })) {
+            progressed = true;
+            s_space = Space::Handshake;
+        }
+        if !client.is_handshaking() && !server.is_handshaking() && !progressed {
+            break;
+        }
+    }
+
+    assert!(!client.is_handshaking() && !server.is_handshaking());
+    assert_eq!(client.alpn_protocol(), Some(&b"h3"[..]));
+    assert_eq!(server.alpn_protocol(), Some(&b"h3"[..]));
+    assert!(server.peer_certificates().is_some_and(|c| !c.is_empty()));
+    verify_quic_connection_policy(&quic_policy, &QuicConnection::Client(client))
+        .expect("client quic policy check");
+    verify_quic_connection_policy(&quic_policy, &QuicConnection::Server(server))
+        .expect("server quic policy check");
+
+    // Negative: ALPN mismatch must fail with NoApplicationProtocol.
+    let mut bad_alpn_client =
+        quic_client_config_with_roots(&quic_policy, roots).expect("client cfg");
+    bad_alpn_client.alpn_protocols = vec![b"hq-interop".to_vec()];
+    let mut h3_server = quic_server_config_with_single_cert(&quic_policy, server_chain, server_key)
+        .expect("server cfg");
+    h3_server.alpn_protocols = vec![b"h3".to_vec()];
+    let mut c2 = QuicClientConnection::new(
+        Arc::new(bad_alpn_client),
+        Version::V1,
+        ServerName::try_from("localhost").expect("dns"),
+        vec![],
+    )
+    .expect("c2");
+    let mut s2 = QuicServerConnection::new(Arc::new(h3_server), Version::V1, vec![]).expect("s2");
+    let mut ch = Vec::new();
+    let _ = c2.write_hs(&mut ch);
+    assert!(matches!(
+        s2.read_hs_in_space(&ch, Space::Initial),
+        Err(RustlsError::NoApplicationProtocol)
+    ));
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_mldsa65_client_auth_pki() -> (
+    RootCertStore,
+    Vec<CertificateDer<'static>>,
+    PrivateKeyDer<'static>,
+) {
+    let mut ca_seed = [0u8; 32];
+    let mut cli_seed = [0u8; 32];
+    OsSecureRandom::fill_bytes(&mut ca_seed).expect("rng");
+    OsSecureRandom::fill_bytes(&mut cli_seed).expect("rng");
+    let (ca_pub, ca_secret) = MlDsa65::from_seed(&ca_seed);
+    let (cli_pub, _cli_secret) = MlDsa65::from_seed(&cli_seed);
+
+    let alg = der_seq(&[&der_tlv(0x06, OID_ML_DSA_65)]);
+    let validity = der_seq(&[
+        &der_tlv(0x17, b"250101000000Z"),
+        &der_tlv(0x17, b"350101000000Z"),
+    ]);
+    let name = |cn: &str| {
+        der_seq(&[&der_tlv(
+            0x31,
+            &der_seq(&[
+                &der_tlv(0x06, &[0x55, 0x04, 0x03]),
+                &der_tlv(0x0C, cn.as_bytes()),
+            ]),
+        )])
+    };
+    let ext = |oid: &[u8], crit: bool, val: &[u8]| {
+        let o = der_tlv(0x06, oid);
+        let v = der_tlv(0x04, val);
+        if crit {
+            der_seq(&[&o, &der_tlv(0x01, &[0xFF]), &v])
+        } else {
+            der_seq(&[&o, &v])
+        }
+    };
+
+    let ca_exts = der_tlv(
+        0xA3,
+        &der_seq(&[
+            &ext(
+                &[0x55, 0x1D, 0x13],
+                true,
+                &der_seq(&[&der_tlv(0x01, &[0xFF])]),
+            ),
+            &ext(&[0x55, 0x1D, 0x0F], true, &der_tlv(0x03, &[0x01, 0x06])),
+        ]),
+    );
+    let ca_tbs = der_seq(&[
+        &der_tlv(0xA0, &der_tlv(0x02, &[0x02])),
+        &der_tlv(0x02, &[1]),
+        &alg,
+        &name("QUIC Client ML-DSA-65 CA"),
+        &validity,
+        &name("QUIC Client ML-DSA-65 CA"),
+        &der_seq(&[&alg, &der_bit_string(ca_pub.as_bytes())]),
+        &ca_exts,
+    ]);
+    let mut rng = OsSecureRandom;
+    let ca_sig = ca_secret.sign(&ca_tbs, &[], &mut rng).expect("ca sign");
+    let ca_cert = CertificateDer::from(der_seq(&[
+        &ca_tbs,
+        &alg,
+        &der_bit_string(ca_sig.as_bytes()),
+    ]));
+
+    // EKU id-kp-clientAuth (1.3.6.1.5.5.7.3.2)
+    let cli_exts = der_tlv(
+        0xA3,
+        &der_seq(&[
+            &ext(&[0x55, 0x1D, 0x13], true, &der_seq(&[])),
+            &ext(&[0x55, 0x1D, 0x0F], true, &der_tlv(0x03, &[0x07, 0x80])),
+            &ext(
+                &[0x55, 0x1D, 0x25],
+                false,
+                &der_seq(&[&der_tlv(
+                    0x06,
+                    &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02],
+                )]),
+            ),
+        ]),
+    );
+    let cli_tbs = der_seq(&[
+        &der_tlv(0xA0, &der_tlv(0x02, &[0x02])),
+        &der_tlv(0x02, &[2]),
+        &alg,
+        &name("QUIC Client ML-DSA-65 CA"),
+        &validity,
+        &name("quic-client"),
+        &der_seq(&[&alg, &der_bit_string(cli_pub.as_bytes())]),
+        &cli_exts,
+    ]);
+    let cli_sig = ca_secret.sign(&cli_tbs, &[], &mut rng).expect("cli sign");
+    let cli_cert = CertificateDer::from(der_seq(&[
+        &cli_tbs,
+        &alg,
+        &der_bit_string(cli_sig.as_bytes()),
+    ]));
+
+    let pkcs8 = der_seq(&[
+        &der_tlv(0x02, &[0x00]),
+        &alg,
+        &der_tlv(0x04, &der_tlv(0x80, &cli_seed)),
+    ]);
+    let mut roots = RootCertStore::empty();
+    roots.add(ca_cert).expect("add root");
+    (
+        roots,
+        vec![cli_cert],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pkcs8)),
+    )
 }

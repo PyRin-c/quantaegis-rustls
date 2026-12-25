@@ -11,8 +11,8 @@ use quantaegis_rustls::{
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ED25519};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs};
 use rustls::quic::{
-    ClientConnection as QuicClientConnection, KeyChange, Keys,
-    ServerConnection as QuicServerConnection, Space, Version,
+    ClientConnection as QuicClientConnection, KeyChange, ServerConnection as QuicServerConnection,
+    Space, Version,
 };
 use rustls::{CipherSuite, ClientConfig, NamedGroup, RootCertStore, ServerConfig};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
@@ -67,8 +67,8 @@ fn drive_quic_handshake_and_verify_1rtt(
 
     let mut c_space = Space::Initial;
     let mut s_space = Space::Initial;
-    let mut c_1rtt: Option<Keys> = None;
-    let mut s_1rtt: Option<Keys> = None;
+    let mut c_1rtt = None;
+    let mut s_1rtt = None;
 
     for _ in 0..32 {
         let mut progressed = false;
@@ -88,9 +88,9 @@ fn drive_quic_handshake_and_verify_1rtt(
                 progressed = true;
                 c_space = Space::Handshake;
             }
-            Some(KeyChange::OneRtt { keys, .. }) => {
+            Some(KeyChange::OneRtt { keys, next }) => {
                 progressed = true;
-                c_1rtt = Some(keys);
+                c_1rtt = Some((keys, next));
             }
             None => {}
         }
@@ -110,9 +110,9 @@ fn drive_quic_handshake_and_verify_1rtt(
                 progressed = true;
                 s_space = Space::Handshake;
             }
-            Some(KeyChange::OneRtt { keys, .. }) => {
+            Some(KeyChange::OneRtt { keys, next }) => {
                 progressed = true;
-                s_1rtt = Some(keys);
+                s_1rtt = Some((keys, next));
             }
             None => {}
         }
@@ -140,8 +140,8 @@ fn drive_quic_handshake_and_verify_1rtt(
         Some(expected_suite)
     );
 
-    let c_keys = c_1rtt.expect("client 1-RTT keys");
-    let s_keys = s_1rtt.expect("server 1-RTT keys");
+    let (c_keys, mut c_next) = c_1rtt.expect("client 1-RTT keys");
+    let (s_keys, mut s_next) = s_1rtt.expect("server 1-RTT keys");
 
     // Client -> Server 1-RTT packet AEAD + header protection across independent providers
     let mut payload = b"client-to-server-quic-1rtt-payload".to_vec();
@@ -202,6 +202,36 @@ fn drive_quic_handshake_and_verify_1rtt(
         .decrypt_in_place(99, &s_header, &mut s_payload)
         .expect("c decrypt");
     assert_eq!(c_dec, b"server-to-client-quic-1rtt-payload");
+
+    // Cross-provider Multipath QUIC (`*_for_path`) round-trip both directions.
+    let mut mp_buf = b"multipath-cross-provider-frame".to_vec();
+    let mp_tag = c_keys
+        .local
+        .packet
+        .encrypt_in_place_for_path(7, 1001, b"mp-hdr", &mut mp_buf)
+        .expect("c mp encrypt");
+    mp_buf.extend_from_slice(mp_tag.as_ref());
+    let mp_dec = s_keys
+        .remote
+        .packet
+        .decrypt_in_place_for_path(7, 1001, b"mp-hdr", &mut mp_buf)
+        .expect("s mp decrypt");
+    assert_eq!(mp_dec, b"multipath-cross-provider-frame");
+
+    // Cross-provider RFC 9001 / RFC 9369 Key Update (`next_packet_keys`) round-trip.
+    let c_upd = c_next.next_packet_keys();
+    let s_upd = s_next.next_packet_keys();
+    let mut ku_buf = b"key-update-cross-provider-frame".to_vec();
+    let ku_tag = s_upd
+        .local
+        .encrypt_in_place(100, b"ku-hdr", &mut ku_buf)
+        .expect("s ku encrypt");
+    ku_buf.extend_from_slice(ku_tag.as_ref());
+    let ku_dec = c_upd
+        .remote
+        .decrypt_in_place(100, b"ku-hdr", &mut ku_buf)
+        .expect("c ku decrypt");
+    assert_eq!(ku_dec, b"key-update-cross-provider-frame");
 }
 
 #[test]
@@ -248,38 +278,59 @@ fn bidirectional_quic_v1_and_v2_interop_with_aws_lc_rs() {
             version,
             CipherSuite::TLS13_AES_256_GCM_SHA384,
         );
-    }
 
-    // Exercise ChaCha20-Poly1305 and AES-128-GCM 1-RTT QUIC suites against aws_lc_rs too.
-    for (qa_suites, expected) in [
-        (
-            vec![TLS13_CHACHA20_POLY1305_SHA256, TLS13_AES_128_GCM_SHA256],
-            CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-        ),
-        (
-            vec![TLS13_AES_128_GCM_SHA256],
-            CipherSuite::TLS13_AES_128_GCM_SHA256,
-        ),
-    ] {
-        let qa_provider = Arc::new(CryptoProvider {
-            cipher_suites: qa_suites,
-            ..provider()
-        });
-        let qa_client = Arc::new(
-            ClientConfig::builder_with_provider(qa_provider)
-                .with_protocol_versions(&[&rustls::version::TLS13])
-                .expect("tls13")
-                .with_root_certificates(roots.clone())
-                .with_no_client_auth(),
-        );
-        let aws_server = Arc::new(
-            ServerConfig::builder_with_provider(Arc::clone(&aws_provider))
+        // Bidirectional ChaCha20-Poly1305 and AES-128-GCM 1-RTT QUIC suites across v1 & v2.
+        for (qa_suites, expected) in [
+            (
+                vec![TLS13_CHACHA20_POLY1305_SHA256, TLS13_AES_128_GCM_SHA256],
+                CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            ),
+            (
+                vec![TLS13_AES_128_GCM_SHA256],
+                CipherSuite::TLS13_AES_128_GCM_SHA256,
+            ),
+        ] {
+            let qa_provider = Arc::new(CryptoProvider {
+                cipher_suites: qa_suites,
+                ..provider()
+            });
+            let qa_client = Arc::new(
+                ClientConfig::builder_with_provider(Arc::clone(&qa_provider))
+                    .with_protocol_versions(&[&rustls::version::TLS13])
+                    .expect("tls13")
+                    .with_root_certificates(roots.clone())
+                    .with_no_client_auth(),
+            );
+            let aws_server = Arc::new(
+                ServerConfig::builder_with_provider(Arc::clone(&aws_provider))
+                    .with_protocol_versions(&[&rustls::version::TLS13])
+                    .expect("tls13")
+                    .with_no_client_auth()
+                    .with_single_cert(chain.clone(), key.clone_key())
+                    .expect("aws server"),
+            );
+            drive_quic_handshake_and_verify_1rtt(qa_client, aws_server, version, expected);
+
+            let aws_client = Arc::new(
+                ClientConfig::builder_with_provider(Arc::clone(&aws_provider))
+                    .with_protocol_versions(&[&rustls::version::TLS13])
+                    .expect("tls13")
+                    .with_root_certificates(roots.clone())
+                    .with_no_client_auth(),
+            );
+            let mut qa_srv_cfg = ServerConfig::builder_with_provider(qa_provider)
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .expect("tls13")
                 .with_no_client_auth()
                 .with_single_cert(chain.clone(), key.clone_key())
-                .expect("aws server"),
-        );
-        drive_quic_handshake_and_verify_1rtt(qa_client, aws_server, Version::V1, expected);
+                .expect("qa server");
+            qa_srv_cfg.ignore_client_order = true;
+            drive_quic_handshake_and_verify_1rtt(
+                aws_client,
+                Arc::new(qa_srv_cfg),
+                version,
+                expected,
+            );
+        }
     }
 }

@@ -38,7 +38,7 @@ pub use provider::{
     client_config_with_roots_and_client_auth, provider, provider_with_policy,
     quic_client_config_with_roots, quic_client_config_with_roots_and_client_auth,
     quic_server_config_with_client_auth, quic_server_config_with_single_cert,
-    server_config_with_client_auth, server_config_with_single_cert,
+    server_config_with_client_auth, server_config_with_single_cert, verify_quic_connection_policy,
 };
 pub use quic::QUIC_INITIAL_SUITE;
 pub use random::OsSecureRandom;
