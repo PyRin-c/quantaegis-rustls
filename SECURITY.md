@@ -2,16 +2,21 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity Stage: Stage 2 (`hardened` / M5 fuzzing, benchmarks, and hardening complete) — Pre-`1.0.0`, External Audit Not Completed**
+> **Current Maturity Stage: Stage 3 (`pre-audit`) — Pre-`1.0.0`, External Audit Not Completed**
 >
-> `quantaegis-rustls` is pre-`1.0.0` software and has **not** completed an independent third-party cryptographic audit. Do not claim FIPS 140-3 CMVP certification. Full post-quantum authentication applies **only** when `CertificatePolicy::PostQuantumOnly` / `TlsPolicy::pqc_strict()` is active; `Compatible` and default `HybridRequired` permit classical PKI certificates (`capabilities().classical_authentication == true`).
+> `quantaegis-rustls` is in Stage 3 (`pre-audit`): the public API, Policy B dependency graph,
+> threat model, and traceability matrix ([docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md)) are prepared
+> for an independent third-party cryptographic audit, which has **not** yet been completed. Do not
+> claim FIPS 140-3 CMVP certification. Full post-quantum authentication applies **only** when
+> `CertificatePolicy::PostQuantumOnly` / `TlsPolicy::pqc_strict()` is active; `Compatible` and
+> default `HybridRequired` permit classical PKI certificates (`capabilities().classical_authentication == true`).
 
 | Stage | Label | Meaning |
 | :--- | :--- | :--- |
 | **Stage 0** | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
 | **Stage 1** | `experimental` | Standalone Pure-Rust TLS 1.3 & QUIC (RFC 9001/9369) provider passing bidirectional interop against reference `rustls`, OpenSSL 3.5+/4.x, and Go 1.24+ |
-| **Stage 2** (Current) | `hardened` | Adversarial reviews (M0–M4), negative/downgrade testing, `cargo-fuzz` targets + deterministic fuzz smoke tests, zeroizing HKDF/nonces/keys, and isolated Criterion benchmarks complete |
-| **Stage 3** | `pre-audit` | API frozen, traceability complete, undergoing independent security audit |
+| **Stage 2** | `hardened` | Adversarial reviews (M0–M5+), negative/downgrade testing, `cargo-fuzz` targets + deterministic fuzz smoke tests, zeroizing HKDF/nonces/ECDH/keys, and isolated Criterion benchmarks complete |
+| **Stage 3** (Current) | `pre-audit` | Verification-only Public WebPKI RSA (`rsa 0.10.0`) added under `AllowClassical`, audit scope & traceability package (`docs/AUDIT_SCOPE.md`) and release checklist (`docs/RELEASE_CHECKLIST.md`) ready; awaiting independent security audit |
 | **Stage 4** | `audited` | Independent cryptographic audit completed and critical/high findings resolved (`>= 1.0.0`) |
 
 ## Core Security Invariants

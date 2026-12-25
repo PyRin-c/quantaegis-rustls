@@ -38,33 +38,20 @@ jobs:
         run: cargo run --example pqc_tls_demo --locked
       - name: Rustdoc
         run: cargo doc --all-features --locked --no-deps
-      - name: Enforce Policy B dependency & hazmat gate
+      - name: Enforce Policy B dependency, hazmat & SHA-1 gate
         shell: bash
         run: |
           set -euo pipefail
           TREE="$(cargo tree --locked --all-features -e features)"
           echo "$TREE"
-          if grep -Eq '(^|[ └├│─])(openssl|openssl-sys|ring|aws-lc-rs|aws-lc-sys|aws-lc-fips-sys|quantaegis-hybrid|quantaegis-sdk) v' <<<"$TREE"; then
+          if grep -Eq '(^|[ └├│─])(openssl|openssl-sys|ring|aws-lc-rs|aws-lc-sys|aws-lc-fips-sys|quantaegis-hybrid|quantaegis-sdk|sha1|num-bigint-dig) v' <<<"$TREE"; then
             echo "ERROR: Forbidden crate detected in dependency graph" >&2
             exit 1
           fi
-          if grep -Eq 'quantaegis-[a-z0-9-]+ feature "hazmat"' <<<"$TREE"; then
-            echo "ERROR: QuantAegis hazmat feature enabled in standard build" >&2
+          if grep -Eq '(quantaegis-[a-z0-9-]+|rsa) feature "(hazmat|sha1)"' <<<"$TREE"; then
+            echo "ERROR: Forbidden hazmat/sha1 feature enabled in standard build" >&2
             exit 1
           fi
-
-  benches-check:
-    name: Isolated Benchmarks Compile & Clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - run: cargo fmt --manifest-path benches/Cargo.toml -- --check
-      - run: cargo clippy --manifest-path benches/Cargo.toml --all-targets --locked -- -D warnings
-      - run: cargo test --manifest-path benches/Cargo.toml --benches --locked
 
   msrv:
     name: MSRV Check (Rust 1.88.0)
@@ -85,10 +72,35 @@ jobs:
         with:
           arguments: --locked check
 
-  interop:
-    name: Isolated Interop (rustls aws_lc_rs & Go)
+  fuzz-check:
+    name: Fuzz Targets Format & Compile Check
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - run: cargo +nightly fmt --manifest-path fuzz/Cargo.toml -- --check
+      - run: cargo +nightly check --manifest-path fuzz/Cargo.toml --bins
+
+  benches-check:
+    name: Isolated Benchmarks Compile & Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path benches/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path benches/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path benches/Cargo.toml --benches --locked
+
+  interop:
+    name: Isolated Interop (rustls aws_lc_rs, QUIC, quinn & Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -103,3 +115,12 @@ jobs:
         run: cargo clippy --manifest-path interop/Cargo.toml --all-targets --locked -- -D warnings
       - name: Run rustls aws_lc_rs, QUIC, quinn real-UDP, and Go interop suites
         run: cargo test --manifest-path interop/Cargo.toml --test rustls_aws_lc_rs_interop --test quic_aws_lc_rs_interop --test quinn_real_socket_interop --test go_tls_interop --locked
+      - name: Run OpenSSL 3.5+ interop when available on runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if openssl version | grep -Eq 'OpenSSL (3\.[5-9]|3\.[1-9][0-9]|[4-9]\.)'; then
+            cargo test --manifest-path interop/Cargo.toml --test openssl_tls_interop --test mldsa_external_interop --locked
+          else
+            echo "Runner OpenSSL is < 3.5 ($(openssl version)); skipping OpenSSL PQC test on this runner."
+          fi

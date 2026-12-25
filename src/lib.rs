@@ -1,11 +1,11 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Stage 2 (`hardened` / M5 fuzzing, benchmarks, and hardening complete) —
-//! > Pre-`1.0.0`, external audit not completed.**
+//! > **Maturity: Stage 3 (`pre-audit`) — Pre-`1.0.0`, external audit not completed.**
 //! > Standalone TLS 1.3 & QUIC (RFC 9001 / RFC 9369) handshakes with RFC 10024 hybrids
 //! > (`X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`), pure `MLKEM768` / `MLKEM1024`,
 //! > classical `X25519` / `SECP256R1` / `SECP384R1`, FIPS 204 ML-DSA-44/65/87 authentication
-//! > (RFC 9881 PKCS#8 + WebPKI), classical Ed25519 / ECDSA authentication, mTLS, and `PqcStrict`
+//! > (RFC 9881 PKCS#8 + WebPKI), classical Ed25519 / ECDSA authentication, verification-only
+//! > Public WebPKI RSA (`2048..=8192` bits under `AllowClassical`), mTLS, and `PqcStrict`
 //! > are implemented.
 //!
 //! # Security & Engineering Invariants

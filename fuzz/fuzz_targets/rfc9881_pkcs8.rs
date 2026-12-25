@@ -13,9 +13,8 @@ fuzz_target!(|data: &[u8]| {
         let _ = provider.load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
             data.to_vec(),
         )));
-        let _ = provider.load_private_key(PrivateKeyDer::Sec1(PrivateSec1KeyDer::from(
-            data.to_vec(),
-        )));
+        let _ =
+            provider.load_private_key(PrivateKeyDer::Sec1(PrivateSec1KeyDer::from(data.to_vec())));
         let _ = provider.load_private_key(PrivateKeyDer::Pkcs1(PrivatePkcs1KeyDer::from(
             data.to_vec(),
         )));

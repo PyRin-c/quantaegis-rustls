@@ -3,9 +3,9 @@
 use libfuzzer_sys::fuzz_target;
 use quantaegis_rustls::QUIC_INITIAL_SUITE;
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
+use rustls::Side;
 use rustls::crypto::cipher::{AeadKey, Iv};
 use rustls::quic::Version;
-use rustls::Side;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 8 {
@@ -40,8 +40,14 @@ fuzz_target!(|data: &[u8]| {
 
         let mut first_dec = first_orig;
         let mut pn_dec = orig_pn.clone();
-        if hp.decrypt_in_place(sample, &mut first_dec, &mut pn_dec).is_err() {
-            assert_eq!(first_dec, first_orig, "atomic HP decrypt invariant violated");
+        if hp
+            .decrypt_in_place(sample, &mut first_dec, &mut pn_dec)
+            .is_err()
+        {
+            assert_eq!(
+                first_dec, first_orig,
+                "atomic HP decrypt invariant violated"
+            );
             assert_eq!(pn_dec, orig_pn, "atomic HP decrypt pn invariant violated");
         }
     }

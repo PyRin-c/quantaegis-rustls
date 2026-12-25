@@ -1,7 +1,7 @@
 # quantaegis-rustls
 
-> **Status: Stage 2 (`hardened` / M5 fuzzing, benchmarks, and hardening complete) — Pre-`1.0.0`, external audit not completed.**
-> An independent third-party cryptographic audit has not been completed. See [SECURITY.md](SECURITY.md) for current maturity and guarantees.
+> **Status: Stage 3 (`pre-audit`) — Pre-`1.0.0`, external audit not completed.**
+> An independent third-party cryptographic audit has not been completed. See [SECURITY.md](SECURITY.md), [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md), and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) for current maturity, traceability, and release gates.
 
 `quantaegis-rustls` is an independent, Pure-Rust `rustls` (`0.23.x`) cryptographic provider centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (`ML-KEM` / `ML-DSA`).
 
@@ -11,7 +11,7 @@
 2. **A (Isolated comparison / diagnostics only)**: Differential interop and apples-to-apples benchmarks against reference `rustls` (`aws_lc_rs`) live in isolated excluded workspaces (`interop/`, `benches/`) — never in standard builds and never as an implicit fallback.
 3. **C (Selective long-term in-housing)**: Consider replacing external pure-Rust primitives with QuantAegis implementations only when justified by a dedicated ADR, specification vectors, constant-time evidence, and audit plan.
 
-## Current Milestone (M5: Fuzzing, Benchmarks, Examples & Hardening)
+## Current Milestone (Stage 3: Pre-Audit & Release Readiness)
 
 Implemented and verified:
 - **Policy-B Standalone Provider (`provider`, `provider_with_policy`, `capabilities`)**:
@@ -27,6 +27,7 @@ Implemented and verified:
 - **Post-Quantum & Classical Authentication (`signature`, `key_provider`)**:
   - **ML-DSA-44 / ML-DSA-65 / ML-DSA-87** (NIST FIPS 204, `quantaegis-ml-dsa`, `draft-ietf-tls-mldsa`) with `sign_into_with_workspace` and strict RFC 9881 + RFC 5958 §2 PKCS#8 decoding (`seed`, `expandedKey`, `both`, v2 pairwise consistency check).
   - **Ed25519** (strict RFC 8032 canonical public key + `verify_strict`), **ECDSA P-256**, and **ECDSA P-384** (hedged OS-CSPRNG signing) with `SigningKey::public_key()` SPKI consistency validation.
+  - **Verification-only Public WebPKI RSA (`rsa 0.10.0`, zero `unsafe`, `RUSTSEC-2023-0071` patched)**: `RSA-PSS` (`SHA-256/384/512`, exact salt len) for TLS 1.3 `CertificateVerify` and `RSA-PKCS#1 v1.5` (`2048..=8192`-bit keys) for X.509 chains under `CertificatePolicy::AllowClassical` only; RSA private-key loading/signing is explicitly forbidden.
   - **`PqcOnlyKeyProvider`** and **`PQC_ONLY_SUPPORTED_ALGORITHMS`** enforcing Category 3+ ML-DSA (`ML-DSA-65` / `ML-DSA-87`) end to end under `PqcStrict` / `CertificatePolicy::PostQuantumOnly`.
 - **Fuzzing, Benchmarks, Examples & Isolated Interop (`fuzz/`, `benches/`, `examples/`, `interop/`)**:
   - 4 `cargo-fuzz` targets (`kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, `quic_hp_and_aead`) + deterministic cross-platform `tests/fuzz_smoke.rs`.
