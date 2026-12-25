@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod kx;
 pub mod policy;
 pub mod random;
 

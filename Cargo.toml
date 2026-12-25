@@ -18,7 +18,9 @@ default = []
 [dependencies]
 getrandom = "0.4"
 quantaegis-core = { version = "0.3.0", default-features = false, features = ["std"] }
+quantaegis-ml-kem = { version = "0.3.0", default-features = false, features = ["std"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 
 [lints.rust]
 unsafe_code = "forbid"

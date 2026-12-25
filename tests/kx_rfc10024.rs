@@ -1,0 +1,290 @@
+//! RFC 10024 and FIPS 203 positive & negative tests for `quantaegis_rustls::kx`.
+
+#![allow(clippy::expect_used)]
+
+use quantaegis_core::Kem;
+use quantaegis_ml_kem::{MlKem768, ml_kem_768};
+use quantaegis_rustls::kx::{
+    MLKEM768, MLKEM1024, X25519, X25519MLKEM768, X25519MLKEM768_CLIENT_SHARE_LEN,
+    X25519MLKEM768_SERVER_SHARE_LEN, X25519MLKEM768_SHARED_SECRET_LEN, kx_groups_for_policy,
+};
+use quantaegis_rustls::{CertificatePolicy, Error, OsSecureRandom, TlsPolicy};
+use rustls::crypto::SupportedKxGroup;
+use rustls::{Error as RustlsError, NamedGroup, PeerMisbehaved, ProtocolVersion};
+use x25519_dalek::{PublicKey, StaticSecret};
+
+/// RFC 7748 low-order Curve25519 points that must produce a non-contributory shared secret.
+const LOW_ORDER_X25519_POINTS: [[u8; 32]; 3] = [
+    [0x00; 32],
+    [
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+    ],
+    [
+        0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4,
+        0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49,
+        0xb8, 0x00,
+    ],
+];
+
+fn assert_invalid_key_share<T>(res: &Result<T, RustlsError>) {
+    assert!(matches!(
+        res,
+        Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+    ));
+}
+
+#[test]
+fn x25519mlkem768_roundtrip_and_rfc10024_wire_contract() {
+    assert_eq!(X25519MLKEM768.name(), NamedGroup::X25519MLKEM768);
+    assert!(!X25519MLKEM768.fips());
+    assert!(X25519MLKEM768.ffdhe_group().is_none());
+    assert!(X25519MLKEM768.usable_for_version(ProtocolVersion::TLSv1_3));
+    assert!(!X25519MLKEM768.usable_for_version(ProtocolVersion::TLSv1_2));
+
+    let client = X25519MLKEM768.start().expect("client start succeeds");
+    assert_eq!(client.group(), NamedGroup::X25519MLKEM768);
+    assert!(client.ffdhe_group().is_none());
+    assert_eq!(client.pub_key().len(), X25519MLKEM768_CLIENT_SHARE_LEN);
+    assert_eq!(client.pub_key().len(), 1216);
+
+    let server = X25519MLKEM768
+        .start_and_complete(client.pub_key())
+        .expect("server start_and_complete succeeds");
+    assert_eq!(server.group, NamedGroup::X25519MLKEM768);
+    assert_eq!(server.pub_key.len(), X25519MLKEM768_SERVER_SHARE_LEN);
+    assert_eq!(server.pub_key.len(), 1120);
+    assert_eq!(
+        server.secret.secret_bytes().len(),
+        X25519MLKEM768_SHARED_SECRET_LEN
+    );
+
+    let client_secret = client
+        .complete(&server.pub_key)
+        .expect("client complete succeeds");
+    assert_eq!(
+        client_secret.secret_bytes().len(),
+        X25519MLKEM768_SHARED_SECRET_LEN
+    );
+    assert_eq!(client_secret.secret_bytes(), server.secret.secret_bytes());
+}
+
+#[test]
+fn x25519mlkem768_exact_concatenation_order_is_mlkem_then_x25519() {
+    let client = X25519MLKEM768.start().expect("client start succeeds");
+    let client_share = client.pub_key();
+    assert_eq!(client_share.len(), 1216);
+
+    // RFC 10024: client share is ML-KEM-768 ek (1184 B) || X25519 pk (32 B).
+    let (ek_bytes, cl_pk_bytes) = client_share.split_at(1184);
+    assert_eq!(
+        client.hybrid_component(),
+        Some((NamedGroup::X25519, cl_pk_bytes))
+    );
+
+    // Independently execute ML-KEM-768 encaps and X25519 DH as a peer server.
+    let ek = ml_kem_768::EncapsulationKey::from_bytes(ek_bytes).expect("valid ML-KEM-768 ek");
+    let mut rng = OsSecureRandom;
+    let (ct, expected_mlkem_ss) = MlKem768::encaps(&ek, &mut rng).expect("ML-KEM encaps succeeds");
+
+    let mut x25519_seed = [0u8; 32];
+    OsSecureRandom::fill_bytes(&mut x25519_seed).expect("OS RNG succeeds");
+    let server_x25519_secret = StaticSecret::from(x25519_seed);
+    let server_x25519_public = PublicKey::from(&server_x25519_secret);
+    let client_x25519_public =
+        PublicKey::from(<[u8; 32]>::try_from(cl_pk_bytes).expect("32-byte X25519 share"));
+    let expected_x25519_ss = server_x25519_secret.diffie_hellman(&client_x25519_public);
+    assert!(expected_x25519_ss.was_contributory());
+
+    // RFC 10024: server share is ML-KEM-768 ct (1088 B) || X25519 pk (32 B).
+    let mut server_share = Vec::with_capacity(1120);
+    server_share.extend_from_slice(ct.as_bytes());
+    server_share.extend_from_slice(server_x25519_public.as_bytes());
+
+    let client_secret = client
+        .complete(&server_share)
+        .expect("client complete succeeds");
+    let ss = client_secret.secret_bytes();
+    assert_eq!(ss.len(), 64);
+    // RFC 10024: shared secret is raw concatenation ML-KEM-768 ss (32 B) || X25519 ss (32 B).
+    assert_eq!(&ss[..32], expected_mlkem_ss.expose_secret());
+    assert_eq!(&ss[32..], expected_x25519_ss.as_bytes());
+}
+
+#[test]
+fn x25519mlkem768_hybrid_component_classical_reuse_roundtrip() {
+    let client = X25519MLKEM768.start().expect("client start succeeds");
+    let (group, classical_client_share) = client
+        .hybrid_component()
+        .expect("hybrid_component exposes X25519 share");
+    assert_eq!(group, NamedGroup::X25519);
+    assert_eq!(classical_client_share.len(), 32);
+
+    let classical_server = X25519
+        .start_and_complete(classical_client_share)
+        .expect("classical X25519 server succeeds");
+    let client_classical_secret = client
+        .complete_hybrid_component(&classical_server.pub_key)
+        .expect("complete_hybrid_component succeeds");
+
+    assert_eq!(
+        client_classical_secret.secret_bytes(),
+        classical_server.secret.secret_bytes()
+    );
+}
+
+#[test]
+fn pure_mlkem_and_classical_x25519_roundtrips() {
+    for (kx, expected_group, client_len, server_len, secret_len) in [
+        (X25519, NamedGroup::X25519, 32, 32, 32),
+        (MLKEM768, NamedGroup::MLKEM768, 1184, 1088, 32),
+        (MLKEM1024, NamedGroup::MLKEM1024, 1568, 1568, 32),
+    ] {
+        assert_eq!(kx.name(), expected_group);
+        assert!(!kx.fips());
+        assert!(kx.ffdhe_group().is_none());
+        assert!(kx.usable_for_version(ProtocolVersion::TLSv1_3));
+        assert!(!kx.usable_for_version(ProtocolVersion::TLSv1_2));
+
+        let client = kx.start().expect("start succeeds");
+        assert_eq!(client.pub_key().len(), client_len);
+
+        let server = kx
+            .start_and_complete(client.pub_key())
+            .expect("start_and_complete succeeds");
+        assert_eq!(server.group, expected_group);
+        assert_eq!(server.pub_key.len(), server_len);
+        assert_eq!(server.secret.secret_bytes().len(), secret_len);
+
+        let client_secret = client.complete(&server.pub_key).expect("complete succeeds");
+        assert_eq!(client_secret.secret_bytes(), server.secret.secret_bytes());
+    }
+}
+
+#[test]
+fn rejects_invalid_share_lengths_without_panicking() {
+    for bad_len in [0usize, 1, 31, 33, 1088, 1184, 1215, 1217] {
+        let share = vec![0x42u8; bad_len];
+        assert_invalid_key_share(&X25519MLKEM768.start_and_complete(&share));
+    }
+
+    for bad_len in [0usize, 1, 32, 1088, 1119, 1121, 1216] {
+        let client = X25519MLKEM768.start().expect("start succeeds");
+        let share = vec![0x42u8; bad_len];
+        assert_invalid_key_share(&client.complete(&share));
+    }
+
+    for bad_len in [0usize, 31, 33] {
+        let share = vec![0x42u8; bad_len];
+        assert_invalid_key_share(&X25519.start_and_complete(&share));
+        let client = X25519.start().expect("start succeeds");
+        assert_invalid_key_share(&client.complete(&share));
+    }
+
+    assert_invalid_key_share(&MLKEM768.start_and_complete(&vec![0u8; 1183]));
+    assert_invalid_key_share(&MLKEM768.start_and_complete(&vec![0u8; 1185]));
+    assert_invalid_key_share(&MLKEM1024.start_and_complete(&vec![0u8; 1567]));
+    assert_invalid_key_share(&MLKEM1024.start_and_complete(&vec![0u8; 1569]));
+}
+
+#[test]
+fn rejects_fips203_out_of_range_mlkem_encapsulation_keys() {
+    // 0xFF bytes decode every 12-bit coefficient as 4095 >= q (3329), violating FIPS 203 §7.2.
+    let bad_mlkem768_ek = vec![0xFFu8; 1184];
+    assert_invalid_key_share(&MLKEM768.start_and_complete(&bad_mlkem768_ek));
+
+    let valid_client = X25519MLKEM768.start().expect("start succeeds");
+    let mut bad_hybrid_client_share = valid_client.pub_key().to_vec();
+    bad_hybrid_client_share[..1184].fill(0xFF);
+    assert_invalid_key_share(&X25519MLKEM768.start_and_complete(&bad_hybrid_client_share));
+}
+
+#[test]
+fn rejects_all_zero_and_low_order_x25519_points() {
+    let valid_client = X25519MLKEM768.start().expect("start succeeds");
+    let valid_server = X25519MLKEM768
+        .start_and_complete(valid_client.pub_key())
+        .expect("valid server share");
+
+    for low_order in LOW_ORDER_X25519_POINTS {
+        // Direct X25519
+        assert_invalid_key_share(&X25519.start_and_complete(&low_order));
+        let x_client = X25519.start().expect("X25519 start");
+        assert_invalid_key_share(&x_client.complete(&low_order));
+
+        // Hybrid client share with low-order X25519 half
+        let mut bad_client_share = valid_client.pub_key().to_vec();
+        bad_client_share[1184..].copy_from_slice(&low_order);
+        assert_invalid_key_share(&X25519MLKEM768.start_and_complete(&bad_client_share));
+
+        // Hybrid server share with low-order X25519 half
+        let client_for_bad_server = X25519MLKEM768.start().expect("start succeeds");
+        let mut bad_server_share = valid_server.pub_key.clone();
+        bad_server_share[1088..].copy_from_slice(&low_order);
+        assert_invalid_key_share(&client_for_bad_server.complete(&bad_server_share));
+    }
+}
+
+#[test]
+fn preserves_mlkem_implicit_rejection_on_tampered_ciphertext() {
+    let client = X25519MLKEM768.start().expect("start succeeds");
+    let server = X25519MLKEM768
+        .start_and_complete(client.pub_key())
+        .expect("server succeeds");
+
+    let mut tampered_server_share = server.pub_key.clone();
+    tampered_server_share[0] ^= 0x01;
+
+    // FIPS 203 implicit rejection returns a pseudorandom ML-KEM secret rather than an error,
+    // preventing decryption-failure oracles; the hybrid secrets must diverge in the PQ half.
+    let client_secret = client
+        .complete(&tampered_server_share)
+        .expect("implicit rejection yields pseudorandom secret");
+    assert_eq!(client_secret.secret_bytes().len(), 64);
+    assert_ne!(
+        &client_secret.secret_bytes()[..32],
+        &server.secret.secret_bytes()[..32]
+    );
+    assert_eq!(
+        &client_secret.secret_bytes()[32..],
+        &server.secret.secret_bytes()[32..]
+    );
+}
+
+#[test]
+fn policy_filters_key_exchange_groups_without_downgrade() {
+    let compat: Vec<NamedGroup> = kx_groups_for_policy(&TlsPolicy::compatible())
+        .expect("compatible valid")
+        .into_iter()
+        .map(SupportedKxGroup::name)
+        .collect();
+    assert_eq!(compat, vec![NamedGroup::X25519MLKEM768, NamedGroup::X25519]);
+
+    let hybrid: Vec<NamedGroup> = kx_groups_for_policy(&TlsPolicy::hybrid_required())
+        .expect("hybrid_required valid")
+        .into_iter()
+        .map(SupportedKxGroup::name)
+        .collect();
+    assert_eq!(hybrid, vec![NamedGroup::X25519MLKEM768]);
+
+    let strict: Vec<NamedGroup> = kx_groups_for_policy(&TlsPolicy::pqc_strict())
+        .expect("pqc_strict valid")
+        .into_iter()
+        .map(SupportedKxGroup::name)
+        .collect();
+    assert_eq!(
+        strict,
+        vec![
+            NamedGroup::X25519MLKEM768,
+            NamedGroup::MLKEM1024,
+            NamedGroup::MLKEM768,
+        ]
+    );
+
+    let invalid = TlsPolicy::pqc_strict().with_certificates(CertificatePolicy::AllowClassical);
+    assert!(matches!(
+        kx_groups_for_policy(&invalid),
+        Err(Error::InvalidPolicy(_))
+    ));
+}
