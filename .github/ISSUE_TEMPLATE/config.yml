@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/PyRin-c/quantaegis-rustls/security/advisories/new
+    about: Do NOT open a public issue for cryptographic flaws, verification bypasses, timing leaks, or parser panics. Report privately via GitHub Security Advisories.
+  - name: Security Policy & Audit Scope
+    url: https://github.com/PyRin-c/quantaegis-rustls/blob/main/SECURITY.md
+    about: Review the pre-1.0 maturity status, security invariants, and disclosure policy before opening an issue.

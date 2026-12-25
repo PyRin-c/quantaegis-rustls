@@ -14,6 +14,10 @@ updates:
       github-actions:
         patterns:
           - "*"
+    ignore:
+      # dtolnay/rust-toolchain tracks separate channel branches (stable/nightly/1.88.0);
+      # Dependabot SHA updates otherwise overwrite nightly/MSRV pins with stable.
+      - dependency-name: "dtolnay/rust-toolchain"
 
   - package-ecosystem: "cargo"
     directory: "/"

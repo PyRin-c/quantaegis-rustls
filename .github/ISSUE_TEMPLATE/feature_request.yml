@@ -1,0 +1,40 @@
+name: Feature Request / Proposal
+description: Propose a new feature, algorithm, interoperability target, or performance improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / Motivation
+      description: What use case, standard, or integration scenario does this proposal address?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - TLS 1.3 Key Exchange / Cipher Suites
+        - Certificates & Signatures (ML-DSA / WebPKI)
+        - QUIC / quinn Support
+        - Provider Builder / API Ergonomics
+        - Interoperability / Fuzzing / Benchmarks
+        - Documentation / Examples
+    validations:
+      required: true
+
+  - type: input
+    id: spec
+    attributes:
+      label: Relevant Standard / Specification (if applicable)
+      placeholder: e.g. RFC 10024, FIPS 203, FIPS 204, RFC 9881, RFC 9001, RFC 9369
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design & Security Considerations
+      description: Describe the desired API, Pure-Rust / dependency-graph impact, and any breaking-change implications.
+    validations:
+      required: true

@@ -1,0 +1,10 @@
+# Default repository owner for all crate code, workflows, and security policies.
+* @PyRin-c
+
+# Explicit ownership markers for audit traceability:
+/src/ @PyRin-c
+/Cargo.toml @PyRin-c
+/Cargo.lock @PyRin-c
+/.github/ @PyRin-c
+/SECURITY.md @PyRin-c
+/deny.toml @PyRin-c

@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a non-security bug, build failure, interoperability issue, or specification deviation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Security Notice**: If you suspect a security vulnerability (verification bypass, key leakage, side-channel leak, or DoS panic on untrusted wire input), **do not submit a public issue**. Use [GitHub Private Vulnerability Reporting](https://github.com/PyRin-c/quantaegis-rustls/security/advisories/new) instead.
+
+  - type: checkboxes
+    id: security-confirm
+    attributes:
+      label: Confirm this is not an undisclosed security vulnerability
+      options:
+        - label: I confirm this report does not disclose an exploitable cryptographic or denial-of-service vulnerability.
+          required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Key Exchange (X25519MLKEM768 / SecP256r1MLKEM768 / SecP384r1MLKEM1024 / Classical)
+        - Signatures & PKI (ML-DSA / Ed25519 / ECDSA / RSA WebPKI verify)
+        - AEAD / HKDF / TLS 1.3 Cipher Suites
+        - QUIC Packet & Header Protection (RFC 9001 / RFC 9369)
+        - Interoperability (rustls / quinn / OpenSSL / Go)
+        - Fuzzing / Benchmarks / CI / Packaging
+        - Documentation / Examples
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: quantaegis-rustls Version or Commit SHA
+      placeholder: e.g. 0.1.0-alpha.1 or 57d96c5
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS, Arch, Rust Toolchain, Peer Stack)
+      placeholder: e.g. Ubuntu 24.04 x86_64, Rust 1.88.0, rustls 0.23.49
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Provide a minimal reproducible snippet, command, or wire/test vector.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs Actual Behavior
+      description: Describe what you expected to happen and what happened instead (include full error output if applicable).
+    validations:
+      required: true
