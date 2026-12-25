@@ -1,8 +1,9 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Stage 0 (`design` / M0 bootstrap) — Pre-`1.0.0`, external audit not completed.**
-//! > Full TLS 1.3 `CryptoProvider` assembly is not yet implemented; only verified M0 foundation
-//! > modules are exposed here so unimplemented cryptography is never advertised prematurely.
+//! > **Maturity: Stage 0 (`design` / M1 key exchange complete) — Pre-`1.0.0`, external audit not completed.**
+//! > Full TLS 1.3 `CryptoProvider` assembly is under construction (M2); only verified foundation
+//! > and RFC 10024 / FIPS 203 key-exchange modules are exposed here so unimplemented cryptography
+//! > is never advertised prematurely.
 //!
 //! # Security & Engineering Invariants
 //! - `#![forbid(unsafe_code)]` across the entire crate.

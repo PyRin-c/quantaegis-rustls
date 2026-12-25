@@ -20,6 +20,9 @@ pub enum TlsProfile {
     HybridRequired,
     /// Requires approved Category 3+ post-quantum or PQ/T hybrid key exchange and post-quantum
     /// authentication (ML-DSA), with no classical fallback and no AES-128-GCM.
+    ///
+    /// Note: Full provider assembly rejects `CertificatePolicy::PostQuantumOnly` until M3 ML-DSA
+    /// authentication lands (fail-closed; never silently falls back to classical certificates).
     PqcStrict,
 }
 
@@ -175,6 +178,11 @@ impl TlsPolicy {
                         "HybridRequired requires KeyExchangePolicy::HybridOnly",
                     ));
                 }
+                if !matches!(self.resumption, ResumptionPolicy::Disabled) {
+                    return Err(Error::InvalidPolicy(
+                        "HybridRequired requires ResumptionPolicy::Disabled until policy-bound tickets are verified",
+                    ));
+                }
                 Ok(())
             }
             TlsProfile::PqcStrict => {
@@ -193,6 +201,11 @@ impl TlsPolicy {
                 }
                 if !matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
                     return Err(Error::InvalidPolicy("PqcStrict forbids AES-128-GCM"));
+                }
+                if !matches!(self.resumption, ResumptionPolicy::Disabled) {
+                    return Err(Error::InvalidPolicy(
+                        "PqcStrict requires ResumptionPolicy::Disabled until policy-bound tickets are verified",
+                    ));
                 }
                 Ok(())
             }

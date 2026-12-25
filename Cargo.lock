@@ -131,6 +131,7 @@ dependencies = [
  "getrandom 0.4.4",
  "quantaegis-core",
  "quantaegis-ml-kem",
+ "rand_core",
  "rustls",
  "x25519-dalek",
 ]

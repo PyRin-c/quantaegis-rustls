@@ -1,6 +1,6 @@
 # quantaegis-rustls
 
-> **Status: Stage 0 (`design` / M0 bootstrap) — Pre-`1.0.0`, not ready for production use.**
+> **Status: Stage 0 (`design` / M1 key exchange complete) — Pre-`1.0.0`, not ready for production use.**
 > An independent third-party cryptographic audit has not been completed, and full TLS 1.3 `CryptoProvider` assembly is not yet implemented. See [SECURITY.md](SECURITY.md) for current maturity and guarantees.
 
 `quantaegis-rustls` is an independent, Pure-Rust `rustls` (`0.23.x`) cryptographic provider centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (ML-KEM / ML-DSA).

@@ -43,8 +43,10 @@ impl SupportedKxGroup for Hybrid {
             .split_received_client_share(client_share)
             .ok_or(INVALID_KEY_SHARE)?;
 
-        let cl = self.classical.start_and_complete(classical_share)?;
+        // Validate and encapsulate PQ share first so malformed FIPS 203 encapsulation keys are
+        // rejected before consuming CSPRNG + classical Curve25519 work.
         let pq = self.post_quantum.start_and_complete(post_quantum_share)?;
+        let cl = self.classical.start_and_complete(classical_share)?;
 
         let combined_pub_key = self.layout.concat(&pq.pub_key, &cl.pub_key);
         let secret = self

@@ -2,13 +2,13 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity Stage: Stage 0 (`design` / M0 bootstrap) — Pre-`1.0.0`, External Audit Not Completed**
+> **Current Maturity Stage: Stage 0 (`design` / M1 key exchange complete) — Pre-`1.0.0`, External Audit Not Completed**
 >
 > `quantaegis-rustls` is under initial development and is **not** ready for production deployment. Do not claim FIPS 140-3 certification or full post-quantum authentication based on this crate.
 
 | Stage | Label | Meaning |
 | :--- | :--- | :--- |
-| **Stage 0** (Current) | `design` | Architecture, ADRs, supply-chain gates, and M0 foundation modules only |
+| **Stage 0** (Current) | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
 | **Stage 1** | `experimental` | Working TLS 1.3 provider passing RFC 10024 / TLS 1.3 interop against OpenSSL 3.5, Go, and reference rustls |
 | **Stage 2** | `hardened` | Negative testing, fuzzing, zeroization/constant-time verification, and ML-DSA auth complete |
 | **Stage 3** | `pre-audit` | API frozen, traceability complete, undergoing independent security audit |

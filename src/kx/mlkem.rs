@@ -5,7 +5,9 @@
 
 use quantaegis_core::SharedSecret as QaSharedSecret;
 use quantaegis_ml_kem::{MlKem768, MlKem1024, ml_kem_768, ml_kem_1024};
-use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
+use rustls::crypto::{
+    ActiveKeyExchange, CompletedKeyExchange, GetRandomFailed, SharedSecret, SupportedKxGroup,
+};
 use rustls::ffdhe_groups::FfdheGroup;
 use rustls::{Error as RustlsError, NamedGroup, ProtocolVersion};
 
@@ -35,9 +37,8 @@ macro_rules! define_ml_kem_kx_group {
                 let mut ek = $param_mod::EncapsulationKey::zeroed();
                 let mut dk = Box::new($param_mod::DecapsulationKey::zeroed());
 
-                $kem_type::keygen_into(&mut rng, &mut ek, dk.as_mut()).map_err(|_| {
-                    RustlsError::General("ML-KEM key generation failed (RNG error)".into())
-                })?;
+                $kem_type::keygen_into(&mut rng, &mut ek, dk.as_mut())
+                    .map_err(|_| RustlsError::from(GetRandomFailed))?;
 
                 Ok(Box::new($active_struct {
                     decaps_key: dk,
@@ -57,9 +58,8 @@ macro_rules! define_ml_kem_kx_group {
                 let mut ct = $param_mod::Ciphertext::zeroed();
                 let mut ss = QaSharedSecret::new([0u8; 32]);
 
-                $kem_type::encaps_into(&ek, &mut rng, &mut ct, &mut ss).map_err(|_| {
-                    RustlsError::General("ML-KEM encapsulation failed (RNG error)".into())
-                })?;
+                $kem_type::encaps_into(&ek, &mut rng, &mut ct, &mut ss)
+                    .map_err(|_| RustlsError::from(GetRandomFailed))?;
 
                 Ok(CompletedKeyExchange {
                     group: $named_group,

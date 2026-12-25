@@ -4,7 +4,7 @@
 #   cargo deny check
 
 [graph]
-all-features = false
+all-features = true
 no-default-features = false
 
 [advisories]
@@ -38,6 +38,8 @@ deny = [
     { crate = "aws-lc-rs", reason = "Policy B forbids AWS-LC in standard builds" },
     { crate = "aws-lc-sys", reason = "Policy B forbids AWS-LC in standard builds" },
     { crate = "aws-lc-fips-sys", reason = "Policy B forbids AWS-LC in standard builds" },
+    { crate = "quantaegis-hybrid", reason = "Enables quantaegis-ml-kem/hazmat via feature unification; depend on Layer 1 crates directly" },
+    { crate = "quantaegis-sdk", reason = "Enables quantaegis-ml-kem/hazmat via feature unification; depend on Layer 1 crates directly" },
 ]
 
 [sources]

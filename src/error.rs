@@ -10,11 +10,11 @@ use core::fmt;
 pub enum Error {
     /// Operating system CSPRNG failed to supply entropy.
     RngFailure,
-    /// Peer key-share payload length did not match the RFC-mandated size.
-    InvalidKeyShareLength {
+    /// Input byte slice length did not match the specification-mandated size.
+    InvalidLength {
         /// Expected byte length per specification.
         expected: usize,
-        /// Actual byte length received from the peer.
+        /// Actual byte length received.
         actual: usize,
     },
     /// Peer key-share payload failed cryptographic validation.
@@ -31,10 +31,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RngFailure => f.write_str("OS CSPRNG failed to generate random bytes"),
-            Self::InvalidKeyShareLength { expected, actual } => {
+            Self::InvalidLength { expected, actual } => {
                 write!(
                     f,
-                    "invalid TLS key share length: expected {expected} bytes, got {actual} bytes"
+                    "invalid cryptographic input length: expected {expected} bytes, got {actual} bytes"
                 )
             }
             Self::InvalidKeyShare => f.write_str("peer TLS key share failed validation"),
@@ -54,7 +54,7 @@ impl From<quantaegis_core::Error> for Error {
         match err {
             quantaegis_core::Error::RngFailure => Self::RngFailure,
             quantaegis_core::Error::InvalidLength { expected, actual } => {
-                Self::InvalidKeyShareLength { expected, actual }
+                Self::InvalidLength { expected, actual }
             }
             _ => Self::CryptoFailure,
         }
@@ -76,7 +76,7 @@ mod tests {
                 expected: 1216,
                 actual: 32,
             }),
-            Error::InvalidKeyShareLength {
+            Error::InvalidLength {
                 expected: 1216,
                 actual: 32,
             }
