@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use quantaegis_rustls::signature::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
+use quantaegis_rustls::signature::ALL_SUPPORTED_ALGORITHMS;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 4 {
@@ -17,7 +17,9 @@ fuzz_target!(|data: &[u8]| {
     let msg = &after_pk[..msg_end];
     let sig = &after_pk[msg_end..];
 
-    for alg in [ML_DSA_44, ML_DSA_65, ML_DSA_87] {
+    // Fuzz every enabled WebPKI verifier (ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384,
+    // and any classical RSA verifiers once added).
+    for alg in ALL_SUPPORTED_ALGORITHMS.all {
         let _ = alg.verify_signature(pk, msg, sig);
     }
 });

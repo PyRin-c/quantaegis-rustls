@@ -14,6 +14,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 
+use quantaegis_core::SecretBytes;
 use quantaegis_ml_dsa::MlDsa65;
 use quantaegis_rustls::{
     OsSecureRandom, TlsPolicy, capabilities, client_config_with_roots,
@@ -67,12 +68,12 @@ fn generate_ephemeral_mldsa65_pki() -> (
     Vec<CertificateDer<'static>>,
     PrivateKeyDer<'static>,
 ) {
-    let mut ca_seed = [0u8; 32];
-    let mut leaf_seed = [0u8; 32];
-    OsSecureRandom::fill_bytes(&mut ca_seed).expect("OS CSPRNG");
-    OsSecureRandom::fill_bytes(&mut leaf_seed).expect("OS CSPRNG");
-    let (ca_pub, ca_secret) = MlDsa65::from_seed(&ca_seed);
-    let (leaf_pub, _leaf_secret) = MlDsa65::from_seed(&leaf_seed);
+    let mut ca_seed = SecretBytes::new([0u8; 32]);
+    let mut leaf_seed = SecretBytes::new([0u8; 32]);
+    OsSecureRandom::fill_bytes(ca_seed.expose_secret_mut()).expect("OS CSPRNG");
+    OsSecureRandom::fill_bytes(leaf_seed.expose_secret_mut()).expect("OS CSPRNG");
+    let (ca_pub, ca_secret) = MlDsa65::from_seed(ca_seed.expose_secret());
+    let (leaf_pub, _leaf_secret) = MlDsa65::from_seed(leaf_seed.expose_secret());
 
     let alg = der_seq(&[&der_tlv(0x06, OID_ML_DSA_65)]);
     let validity = der_seq(&[
@@ -167,7 +168,7 @@ fn generate_ephemeral_mldsa65_pki() -> (
     let pkcs8 = der_seq(&[
         &der_tlv(0x02, &[0x00]),
         &alg,
-        &der_tlv(0x04, &der_tlv(0x80, &leaf_seed)),
+        &der_tlv(0x04, &der_tlv(0x80, leaf_seed.expose_secret())),
     ]);
 
     let mut roots = RootCertStore::empty();

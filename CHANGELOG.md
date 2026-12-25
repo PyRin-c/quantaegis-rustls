@@ -18,7 +18,7 @@ All notable changes to `quantaegis-rustls` are documented in this file.
   - `X25519MLKEM768` (64-byte `ML-KEM-768 || X25519` concatenation), `MLKEM768`, `MLKEM1024`, and `X25519` with FIPS 203 encapsulation-key validation, implicit rejection preservation, and RFC 7748 all-zero shared-secret rejection.
 - **M2 (Standalone Pure-Rust TLS 1.3 Provider & Strict Interop)**:
   - Pure-Rust SHA-256 / SHA-384, zeroizing RFC 2104/5869 HKDF, AES-256-GCM / ChaCha20-Poly1305 / AES-128-GCM TLS 1.3 record ciphers, Ed25519 / ECDSA P-256 / ECDSA P-384 signing & verification, and `PolicyKeyShareSelector`.
-  - Isolated `interop/` workspace verified bidirectionally against reference `rustls (aws_lc_rs)`, Go 1.27+, OpenSSL 3.6+, and OpenSSL 4.1+.
+  - Isolated `interop/` workspace verified bidirectionally against reference `rustls (aws_lc_rs)`, Go 1.24+, OpenSSL 3.5+, and OpenSSL 4.1+.
 - **M3 (FIPS 204 ML-DSA Authentication, RFC 9881, mTLS & `PqcStrict`)**:
   - `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` signing and WebPKI verification (`PqcOnlyKeyProvider`, `PQC_ONLY_SUPPORTED_ALGORITHMS`).
   - RFC 9881 PKCS#8 v1/v2 private key decoding (`seed`, `expandedKey`, `both`) with pairwise consistency verification.

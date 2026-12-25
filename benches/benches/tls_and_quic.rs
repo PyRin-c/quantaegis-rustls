@@ -124,21 +124,22 @@ fn bench_tls13_handshakes(c: &mut Criterion) {
         cipher_suites: vec![aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384],
         ..aws_lc_rs::default_provider()
     });
-    let aws_cli = Arc::new(
-        ClientConfig::builder_with_provider(Arc::clone(&aws_prov))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("tls13")
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    );
-    let aws_srv = Arc::new(
-        ServerConfig::builder_with_provider(aws_prov)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("tls13")
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .expect("aws srv"),
-    );
+    let mut aws_cli_cfg = ClientConfig::builder_with_provider(Arc::clone(&aws_prov))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("tls13")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    aws_cli_cfg.resumption = rustls::client::Resumption::disabled();
+    let aws_cli = Arc::new(aws_cli_cfg);
+
+    let mut aws_srv_cfg = ServerConfig::builder_with_provider(aws_prov)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("tls13")
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .expect("aws srv");
+    aws_srv_cfg.send_tls13_tickets = 0;
+    let aws_srv = Arc::new(aws_srv_cfg);
 
     let mut group = c.benchmark_group("tls13/handshake_x25519mlkem768_ed25519_aes256");
     group.bench_function("quantaegis_rustls", |b| {

@@ -353,6 +353,7 @@ fn policy_filters_key_exchange_groups_without_downgrade() {
     ));
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn secp256r1mlkem768_and_secp384r1mlkem1024_wire_contract_and_negative_checks() {
     // 1. secp256r1MLKEM768: Classical || PQ ordering (65 + 1184 = 1249 client, 65 + 1088 = 1153 server, 64 B secret)
@@ -434,5 +435,73 @@ fn secp256r1mlkem768_and_secp384r1mlkem1024_wire_contract_and_negative_checks() 
             group.start_and_complete(&off_curve),
             Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
         ));
+        // Wrong prefix tag with full uncompressed length (65 / 97 bytes) must be rejected.
+        for bad_tag in [0x02u8, 0x03, 0x05] {
+            let mut wrong_tag = vec![0x11u8; uncompressed_len];
+            wrong_tag[0] = bad_tag;
+            assert!(matches!(
+                group.start_and_complete(&wrong_tag),
+                Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+            ));
+        }
+        // Non-canonical X >= p (all 0xFF coordinates) must be rejected.
+        let mut non_canonical = vec![0xFFu8; uncompressed_len];
+        non_canonical[0] = 0x04;
+        assert!(matches!(
+            group.start_and_complete(&non_canonical),
+            Err(RustlsError::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare))
+        ));
     }
+
+    // 4. Independent component-order decomposition KATs confirming `Classical || PQ`
+    //    shared-secret concatenation for BOTH SECP256R1MLKEM768 and SECP384R1MLKEM1024.
+    let mut rng = OsSecureRandom;
+    let (ek768, dk768) = MlKem768::keygen(&mut rng).expect("mlkem768 keygen");
+    let p256_client = SECP256R1.start().expect("p256 start");
+    let mut p256_hybrid_client_share = Vec::with_capacity(SECP256R1MLKEM768_CLIENT_SHARE_LEN);
+    p256_hybrid_client_share.extend_from_slice(p256_client.pub_key());
+    p256_hybrid_client_share.extend_from_slice(ek768.as_bytes());
+    let p256_srv = SECP256R1MLKEM768
+        .start_and_complete(&p256_hybrid_client_share)
+        .expect("p256 hybrid server");
+    let (srv_p256_pub, srv_ct768_bytes) = p256_srv.pub_key.split_at(SECP256R1_SHARE_LEN);
+    let expected_p256_ss = p256_client.complete(srv_p256_pub).expect("p256 complete");
+    let srv_ct768 = ml_kem_768::Ciphertext::from_bytes(srv_ct768_bytes).expect("valid mlkem768 ct");
+    let expected_mlkem768_ss = MlKem768::decaps(&dk768, &srv_ct768).expect("mlkem768 decaps");
+    assert_eq!(
+        &p256_srv.secret.secret_bytes()[..32],
+        expected_p256_ss.secret_bytes(),
+        "SECP256R1MLKEM768 shared secret MUST place secp256r1 first"
+    );
+    assert_eq!(
+        &p256_srv.secret.secret_bytes()[32..],
+        expected_mlkem768_ss.expose_secret(),
+        "SECP256R1MLKEM768 shared secret MUST place ML-KEM-768 second"
+    );
+
+    let (ek1024, dk1024) =
+        quantaegis_ml_kem::MlKem1024::keygen(&mut rng).expect("mlkem1024 keygen");
+    let p384_client = SECP384R1.start().expect("p384 start");
+    let mut p384_hybrid_client_share = Vec::with_capacity(SECP384R1MLKEM1024_CLIENT_SHARE_LEN);
+    p384_hybrid_client_share.extend_from_slice(p384_client.pub_key());
+    p384_hybrid_client_share.extend_from_slice(ek1024.as_bytes());
+    let p384_srv = SECP384R1MLKEM1024
+        .start_and_complete(&p384_hybrid_client_share)
+        .expect("p384 hybrid server");
+    let (srv_p384_pub, srv_ct1024_bytes) = p384_srv.pub_key.split_at(SECP384R1_SHARE_LEN);
+    let expected_p384_ss = p384_client.complete(srv_p384_pub).expect("p384 complete");
+    let srv_ct1024 = quantaegis_ml_kem::ml_kem_1024::Ciphertext::from_bytes(srv_ct1024_bytes)
+        .expect("valid mlkem1024 ct");
+    let expected_mlkem1024_ss =
+        quantaegis_ml_kem::MlKem1024::decaps(&dk1024, &srv_ct1024).expect("mlkem1024 decaps");
+    assert_eq!(
+        &p384_srv.secret.secret_bytes()[..48],
+        expected_p384_ss.secret_bytes(),
+        "SECP384R1MLKEM1024 shared secret MUST place secp384r1 first"
+    );
+    assert_eq!(
+        &p384_srv.secret.secret_bytes()[48..],
+        expected_mlkem1024_ss.expose_secret(),
+        "SECP384R1MLKEM1024 shared secret MUST place ML-KEM-1024 second"
+    );
 }

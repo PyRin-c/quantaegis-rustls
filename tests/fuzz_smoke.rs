@@ -16,7 +16,7 @@ use quantaegis_rustls::kx::{
     X25519MLKEM768,
 };
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
-use quantaegis_rustls::signature::{ML_DSA_44, ML_DSA_65, ML_DSA_87};
+use quantaegis_rustls::signature::ALL_SUPPORTED_ALGORITHMS;
 use rustls::Side;
 use rustls::crypto::KeyProvider;
 use rustls::crypto::cipher::{AeadKey, Iv};
@@ -131,14 +131,14 @@ fn fuzz_smoke_pkcs8_and_private_key_decoders_never_panic() {
 }
 
 #[test]
-fn fuzz_smoke_mldsa_verifiers_reject_malformed_inputs() {
+fn fuzz_smoke_signature_verifiers_reject_malformed_inputs() {
     let mut prng = XorShift64(0x94D0_49BB_1331_11EB);
-    for len in [0usize, 1, 32, 1312, 1952, 2592] {
+    for len in [0usize, 1, 32, 65, 97, 270, 526, 1312, 1952, 2592] {
         let mut pk = vec![0u8; len];
         let mut sig = vec![0u8; len.saturating_add(64)];
         prng.fill(&mut pk);
         prng.fill(&mut sig);
-        for alg in [ML_DSA_44, ML_DSA_65, ML_DSA_87] {
+        for alg in ALL_SUPPORTED_ALGORITHMS.all {
             assert!(alg.verify_signature(&pk, b"fuzz-smoke-msg", &sig).is_err());
         }
     }

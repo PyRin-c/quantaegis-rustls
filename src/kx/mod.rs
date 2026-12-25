@@ -117,6 +117,14 @@ pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &hybrid::Hybrid {
 ///
 /// Validates `policy` first and excludes disallowed groups completely so no implicit downgrade
 /// can occur during TLS 1.3 handshake negotiation.
+///
+/// # Ordering Notes
+/// - `Compatible` and `HybridRequired` prefer `X25519MLKEM768` -> `SECP256R1MLKEM768` ->
+///   `SECP384R1MLKEM1024` for general latency/interoperability compatibility.
+/// - `PqcStrict` prefers `X25519MLKEM768` -> `SECP384R1MLKEM1024` -> `SECP256R1MLKEM768` ->
+///   `MLKEM1024` -> `MLKEM768` (prioritizing Category 5 `ML-KEM-1024` hybrids ahead of P-256).
+/// - On classical-only peers under `Compatible`, `rustls 0.23`'s server `NamedGroup::rank()`
+///   ranks `secp384r1` above `X25519` / `secp256r1` (matching upstream `rustls` defaults).
 pub fn kx_groups_for_policy(
     policy: &TlsPolicy,
 ) -> Result<Vec<&'static dyn SupportedKxGroup>, Error> {

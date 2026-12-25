@@ -25,8 +25,15 @@ use crate::signature::{ALL_SUPPORTED_ALGORITHMS, signature_algorithms_for_policy
 /// Returns the default standalone Pure-Rust [`CryptoProvider`] using [`TlsPolicy::compatible`].
 ///
 /// Never mutates the process-global default provider (`CryptoProvider::install_default`).
-/// Pass the returned provider explicitly via `builder_with_provider(...)` or use
-/// [`client_config_with_roots`] / [`server_config_with_single_cert`].
+///
+/// # Security & Configuration Warning
+/// Prefer [`client_config_with_roots`], [`server_config_with_single_cert`], and the `quic_*`
+/// helpers. If you call `ClientConfig::builder_with_provider` or
+/// `ServerConfig::builder_with_provider` directly, you **must** also invoke
+/// [`apply_policy_to_client_config`] / [`apply_policy_to_server_config`] before use so
+/// [`PolicyKeyShareSelector`] (avoiding duplicate hybrid shares from `rustls 0.23.49`'s
+/// `secp384r1MLKEM1024` classification), 0-RTT/resumption controls, and server cipher preference
+/// are enforced.
 pub fn provider() -> CryptoProvider {
     CryptoProvider {
         cipher_suites: vec![
@@ -53,6 +60,13 @@ pub fn provider() -> CryptoProvider {
 /// Under [`CertificatePolicy::PostQuantumOnly`] (including [`TlsPolicy::pqc_strict`]), both
 /// `signature_verification_algorithms` and `key_provider` exclude all classical algorithms and
 /// Category-2 `ML-DSA-44`, enforcing Category 3+ post-quantum authentication end to end.
+///
+/// # Security & Configuration Warning
+/// When passing the returned provider directly to `ClientConfig::builder_with_provider` or
+/// `ServerConfig::builder_with_provider`, callers **must** subsequently call
+/// [`apply_policy_to_client_config`] or [`apply_policy_to_server_config`] (otherwise `rustls`
+/// defaults leave session resumption enabled and emit dual `X25519MLKEM768` +
+/// `secp384r1MLKEM1024` `ClientHello` shares).
 pub fn provider_with_policy(policy: &TlsPolicy) -> Result<CryptoProvider, Error> {
     policy.validate()?;
 
@@ -356,6 +370,12 @@ pub fn server_config_with_client_auth(
 ///   packets and 1-RTT negotiation, call [`verify_quic_connection_policy`] (or
 ///   [`TlsPolicy::verify_negotiated_cipher_suite`]) after handshake completion to reject peer
 ///   servers that select `TLS_AES_128_GCM_SHA256` under a 256-bit `.for_quic()` policy.
+/// - **Transport Wrapper Caveat (`quinn 0.11`)**: `quinn 0.11`'s `QuicClientConfig` wraps
+///   `rustls::quic::Connection` privately without exposing `negotiated_cipher_suite()` in
+///   `HandshakeData`, and enabling `quinn/rustls-aws-lc-rs` or `quinn/rustls-ring` re-introduces
+///   a native backend for Retry tag verification. For Policy-B strict 256-bit client enforcement
+///   over `quinn`, inspect the negotiated suite via a custom `quinn_proto::crypto::Session`
+///   wrapper or verify at the transport boundary.
 pub fn quic_client_config_with_roots(
     policy: &TlsPolicy,
     roots: impl Into<Arc<RootCertStore>>,
