@@ -1,8 +1,8 @@
 //! Pure-Rust TLS 1.3 AEAD cipher suites (`AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM`).
 //!
 //! Backed by `aes-gcm` (`0.11`, `zeroize` enabled) and `chacha20poly1305` (`0.11`, `zeroize`
-//! enabled). Strictly follows RFC 8446 / RFC 9846 record framing and confidentiality limits.
-//! QUIC packet/header protection is deferred to M4 (`quic: None`).
+//! enabled). Strictly follows RFC 8446 / RFC 9846 record framing and confidentiality limits,
+//! and wires RFC 9001 QUIC packet/header protection via [`crate::quic`].
 
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
@@ -37,7 +37,7 @@ pub static TLS13_AES_256_GCM_SHA384: SupportedCipherSuite =
         },
         hkdf_provider: HKDF_SHA384,
         aead_alg: &Aes256GcmAead,
-        quic: None,
+        quic: Some(crate::quic::QUIC_AES_256_GCM),
     });
 
 /// TLS 1.3 `TLS_CHACHA20_POLY1305_SHA256` cipher suite.
@@ -51,31 +51,39 @@ pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
         },
         hkdf_provider: HKDF_SHA256,
         aead_alg: &ChaCha20Poly1305Aead,
-        quic: None,
+        quic: Some(crate::quic::QUIC_CHACHA20_POLY1305),
     });
 
-/// TLS 1.3 `TLS_AES_128_GCM_SHA256` cipher suite (compatibility profile only).
+/// Internal `Tls13CipherSuite` descriptor for `TLS_AES_128_GCM_SHA256` (shared with
+/// [`crate::quic::QUIC_INITIAL_SUITE`]).
+pub(crate) static TLS13_AES_128_GCM_SHA256_INNER: &Tls13CipherSuite = &Tls13CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS13_AES_128_GCM_SHA256,
+        hash_provider: SHA256,
+        confidentiality_limit: 1 << 24,
+    },
+    hkdf_provider: HKDF_SHA256,
+    aead_alg: &Aes128GcmAead,
+    quic: Some(crate::quic::QUIC_AES_128_GCM),
+};
+
+/// TLS 1.3 `TLS_AES_128_GCM_SHA256` cipher suite (compatibility profile and RFC 9001 §5.2 QUIC
+/// Initial packet protection).
 pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite =
-    SupportedCipherSuite::Tls13(&Tls13CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS13_AES_128_GCM_SHA256,
-            hash_provider: SHA256,
-            confidentiality_limit: 1 << 24,
-        },
-        hkdf_provider: HKDF_SHA256,
-        aead_alg: &Aes128GcmAead,
-        quic: None,
-    });
+    SupportedCipherSuite::Tls13(TLS13_AES_128_GCM_SHA256_INNER);
 
 /// Returns the ordered list of TLS 1.3 cipher suites permitted by `policy`.
 ///
-/// Note: `CipherSuitePolicy::Require256Bit` excludes `TLS_AES_128_GCM_SHA256`, which will need
-/// to be explicitly permitted once QUIC Initial packet protection (RFC 9001 §5.2) lands in M4.
+/// Under [`CipherSuitePolicy::Require256Bit`], `TLS_AES_128_GCM_SHA256` is excluded completely.
+/// For QUIC connections, use [`TlsPolicy::for_quic`] (which sets
+/// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`]) so RFC 9001 §5.2 Initial packet
+/// protection is available while 256-bit suites remain highest priority.
 pub fn cipher_suites_for_policy(policy: &TlsPolicy) -> Result<Vec<SupportedCipherSuite>, Error> {
     policy.validate()?;
 
     let suites = match policy.cipher_suites() {
-        CipherSuitePolicy::AllowAes128Gcm => vec![
+        CipherSuitePolicy::AllowAes128Gcm
+        | CipherSuitePolicy::Prefer256BitWithQuicInitialAes128 => vec![
             TLS13_AES_256_GCM_SHA384,
             TLS13_CHACHA20_POLY1305_SHA256,
             TLS13_AES_128_GCM_SHA256,

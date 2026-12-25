@@ -82,5 +82,5 @@ jobs:
         run: cargo fmt --manifest-path interop/Cargo.toml -- --check
       - name: Interop Clippy
         run: cargo clippy --manifest-path interop/Cargo.toml --all-targets --locked -- -D warnings
-      - name: Run rustls aws_lc_rs and Go interop suites
-        run: cargo test --manifest-path interop/Cargo.toml --test rustls_aws_lc_rs_interop --test go_tls_interop --locked
+      - name: Run rustls aws_lc_rs, QUIC, and Go interop suites
+        run: cargo test --manifest-path interop/Cargo.toml --test rustls_aws_lc_rs_interop --test quic_aws_lc_rs_interop --test go_tls_interop --locked

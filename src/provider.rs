@@ -239,6 +239,66 @@ pub fn server_config_with_client_auth(
     Ok(config)
 }
 
+/// Builds a QUIC-validated TLS 1.3 [`ClientConfig`] configured with `policy` and `roots`
+/// (no client auth).
+///
+/// Requires a QUIC-compatible policy (e.g., [`TlsPolicy::compatible`],
+/// `TlsPolicy::hybrid_required().for_quic()`, or `TlsPolicy::pqc_strict().for_quic()`) and
+/// verifies QUIC readiness via [`ClientConfig::check_quic`].
+pub fn quic_client_config_with_roots(
+    policy: &TlsPolicy,
+    roots: impl Into<Arc<RootCertStore>>,
+) -> Result<ClientConfig, Error> {
+    let config = client_config_with_roots(policy, roots)?;
+    let _initial = config.check_quic()?;
+    Ok(config)
+}
+
+/// Builds a QUIC-validated TLS 1.3 mTLS [`ClientConfig`] configured with `policy`, server `roots`,
+/// and a client certificate chain + private key.
+pub fn quic_client_config_with_roots_and_client_auth(
+    policy: &TlsPolicy,
+    roots: impl Into<Arc<RootCertStore>>,
+    client_cert_chain: Vec<CertificateDer<'static>>,
+    client_key_der: PrivateKeyDer<'static>,
+) -> Result<ClientConfig, Error> {
+    let config =
+        client_config_with_roots_and_client_auth(policy, roots, client_cert_chain, client_key_der)?;
+    let _initial = config.check_quic()?;
+    Ok(config)
+}
+
+/// Builds a QUIC-validated TLS 1.3 [`ServerConfig`] configured with `policy`, `cert_chain`, and
+/// `key_der` (no client auth).
+///
+/// Sets `ignore_client_order = true` so 256-bit suites take server precedence over the RFC 9001
+/// §5.2 Initial `TLS_AES_128_GCM_SHA256` suite, and verifies QUIC readiness via
+/// [`ServerConfig::quic_initial_suite`].
+pub fn quic_server_config_with_single_cert(
+    policy: &TlsPolicy,
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<ServerConfig, Error> {
+    let mut config = server_config_with_single_cert(policy, cert_chain, key_der)?;
+    config.ignore_client_order = true;
+    let _initial = config.quic_initial_suite()?;
+    Ok(config)
+}
+
+/// Builds a QUIC-validated TLS 1.3 mTLS [`ServerConfig`] configured with `policy`, mandatory
+/// client certificate verification against `client_roots`, and the server certificate chain + key.
+pub fn quic_server_config_with_client_auth(
+    policy: &TlsPolicy,
+    client_roots: impl Into<Arc<RootCertStore>>,
+    cert_chain: Vec<CertificateDer<'static>>,
+    key_der: PrivateKeyDer<'static>,
+) -> Result<ServerConfig, Error> {
+    let mut config = server_config_with_client_auth(policy, client_roots, cert_chain, key_der)?;
+    config.ignore_client_order = true;
+    let _initial = config.quic_initial_suite()?;
+    Ok(config)
+}
+
 /// Secret-free diagnostic summary of the effective cryptographic configuration for a [`TlsPolicy`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Capabilities {
@@ -252,6 +312,9 @@ pub struct Capabilities {
     pub signature_schemes: Vec<SignatureScheme>,
     /// Whether classical PKI certificates remain permitted (never mislabeled as full PQC auth).
     pub classical_authentication: bool,
+    /// Whether this configuration satisfies `rustls 0.23` / RFC 9001 §5.2 QUIC Initial packet
+    /// protection requirements (`TLS_AES_128_GCM_SHA256` enabled with QUIC AEAD/HP support).
+    pub quic_compatible: bool,
     /// Active session resumption policy.
     pub resumption: ResumptionPolicy,
 }
@@ -259,6 +322,10 @@ pub struct Capabilities {
 /// Returns a secret-free [`Capabilities`] report describing what `policy` activates.
 pub fn capabilities(policy: &TlsPolicy) -> Result<Capabilities, Error> {
     let prov = provider_with_policy(policy)?;
+    let quic_compatible = prov.cipher_suites.iter().any(|s| {
+        s.suite() == CipherSuite::TLS13_AES_128_GCM_SHA256
+            && s.tls13().is_some_and(|t| t.quic.is_some())
+    });
     Ok(Capabilities {
         profile: policy.profile(),
         kx_groups: prov.kx_groups.iter().map(|group| group.name()).collect(),
@@ -272,6 +339,7 @@ pub fn capabilities(policy: &TlsPolicy) -> Result<Capabilities, Error> {
             policy.certificates(),
             CertificatePolicy::AllowClassical
         ),
+        quic_compatible,
         resumption: policy.resumption(),
     })
 }

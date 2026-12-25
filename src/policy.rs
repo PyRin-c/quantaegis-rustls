@@ -52,8 +52,19 @@ pub enum CipherSuitePolicy {
     /// Prefer 256-bit suites while permitting `TLS_AES_128_GCM_SHA256` for compatibility.
     AllowAes128Gcm,
     /// Restrict to 256-bit TLS 1.3 suites (`TLS_AES_256_GCM_SHA384` and
-    /// `TLS_CHACHA20_POLY1305_SHA256`).
+    /// `TLS_CHACHA20_POLY1305_SHA256`). Incompatible with `rustls 0.23` QUIC because
+    /// RFC 9001 §5.2 requires `TLS_AES_128_GCM_SHA256` in `CryptoProvider::cipher_suites` for
+    /// Initial packets.
     Require256Bit,
+    /// Explicit QUIC opt-in for strict profiles: prioritizes 256-bit suites first and includes
+    /// `TLS_AES_128_GCM_SHA256` at lowest priority as required by `rustls 0.23` / RFC 9001 §5.2
+    /// for QUIC Initial packet protection.
+    ///
+    /// Note: Because `rustls 0.23` shares `CryptoProvider::cipher_suites` between Initial packet
+    /// derivation and 1-RTT handshake negotiation, callers requiring 256-bit 1-RTT suites on QUIC
+    /// should use [`crate::quic_server_config_with_single_cert`] (which sets
+    /// `ignore_client_order = true`) and verify `conn.negotiated_cipher_suite()` post-handshake.
+    Prefer256BitWithQuicInitialAes128,
 }
 
 /// TLS 1.3 session resumption control.
@@ -156,6 +167,18 @@ impl TlsPolicy {
         self
     }
 
+    /// Opts a strict policy into QUIC compatibility by switching [`CipherSuitePolicy::Require256Bit`]
+    /// to [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] (required by RFC 9001 §5.2 and
+    /// `rustls 0.23` for QUIC Initial packets) while preserving all key-exchange, authentication,
+    /// and resumption invariants.
+    #[must_use]
+    pub const fn for_quic(mut self) -> Self {
+        if matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
+            self.cipher_suites = CipherSuitePolicy::Prefer256BitWithQuicInitialAes128;
+        }
+        self
+    }
+
     /// Configures the cipher suite policy.
     ///
     /// Rejected during [`Self::validate`] if incompatible with [`TlsProfile::PqcStrict`].
@@ -196,8 +219,10 @@ impl TlsPolicy {
                         "PqcStrict requires post-quantum certificates",
                     ));
                 }
-                if !matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
-                    return Err(Error::InvalidPolicy("PqcStrict forbids AES-128-GCM"));
+                if matches!(self.cipher_suites, CipherSuitePolicy::AllowAes128Gcm) {
+                    return Err(Error::InvalidPolicy(
+                        "PqcStrict forbids general AES-128-GCM (use .for_quic() only for explicit RFC 9001 Initial packet support)",
+                    ));
                 }
                 if !matches!(self.resumption, ResumptionPolicy::Disabled) {
                     return Err(Error::InvalidPolicy(

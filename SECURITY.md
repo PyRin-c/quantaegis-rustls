@@ -2,14 +2,14 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity Stage: Stage 1 (`experimental` / M3 PQC auth & `PqcStrict` complete) — Pre-`1.0.0`, External Audit Not Completed**
+> **Current Maturity Stage: Stage 1 (`experimental` / M4 QUIC support complete) — Pre-`1.0.0`, External Audit Not Completed**
 >
 > `quantaegis-rustls` is pre-`1.0.0` experimental software and is **not** ready for production deployment. Do not claim FIPS 140-3 certification. Full post-quantum authentication applies **only** when `CertificatePolicy::PostQuantumOnly` / `TlsPolicy::pqc_strict()` is active; `Compatible` and default `HybridRequired` permit classical PKI certificates (`capabilities().classical_authentication == true`).
 
 | Stage | Label | Meaning |
 | :--- | :--- | :--- |
 | **Stage 0** | `design` | Architecture, ADRs, supply-chain gates, M0 foundation, and M1 RFC 10024 key exchange |
-| **Stage 1** (Current) | `experimental` | Standalone Pure-Rust TLS 1.3 provider (`X25519MLKEM768`, TLS 1.3 AEAD/HKDF, ML-DSA-44/65/87 + classical auth, mTLS, `PqcStrict`) passing bidirectional interop against reference `rustls`, OpenSSL 3.6+/4.x, and Go 1.27+ |
+| **Stage 1** (Current) | `experimental` | Standalone Pure-Rust TLS 1.3 & QUIC (RFC 9001/9369) provider (`X25519MLKEM768`, TLS 1.3 + QUIC AEAD/HP, ML-DSA-44/65/87 + classical auth, mTLS, `PqcStrict`) passing bidirectional interop against reference `rustls`, OpenSSL 3.6+/4.x, and Go 1.27+ |
 | **Stage 2** | `hardened` | Negative testing, fuzzing, zeroization/constant-time verification, and ML-DSA auth complete |
 | **Stage 3** | `pre-audit` | API frozen, traceability complete, undergoing independent security audit |
 | **Stage 4** | `audited` | Independent cryptographic audit completed and critical/high findings resolved (`>= 1.0.0`) |
