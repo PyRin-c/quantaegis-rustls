@@ -7,11 +7,12 @@
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use chacha20poly1305::ChaCha20Poly1305;
+use quantaegis_core::SecretBytes;
 use rustls::crypto::CipherSuiteCommon;
 use rustls::crypto::cipher::{
     AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, MessageDecrypter, MessageEncrypter,
-    Nonce, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload, Tls13AeadAlgorithm,
-    UnsupportedOperationError, make_tls13_aad,
+    NONCE_LEN, Nonce, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
+    Tls13AeadAlgorithm, UnsupportedOperationError, make_tls13_aad,
 };
 use rustls::{
     CipherSuite, ConnectionTrafficSecrets, ContentType, Error as RustlsError, ProtocolVersion,
@@ -92,11 +93,11 @@ struct Aes256GcmAead;
 
 impl Tls13AeadAlgorithm for Aes256GcmAead {
     fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
-        build_encrypter::<Aes256Gcm>(&key, iv)
+        build_encrypter::<Aes256Gcm>(&key, &iv)
     }
 
     fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
-        build_decrypter::<Aes256Gcm>(&key, iv)
+        build_decrypter::<Aes256Gcm>(&key, &iv)
     }
 
     fn key_len(&self) -> usize {
@@ -121,11 +122,11 @@ struct ChaCha20Poly1305Aead;
 
 impl Tls13AeadAlgorithm for ChaCha20Poly1305Aead {
     fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
-        build_encrypter::<ChaCha20Poly1305>(&key, iv)
+        build_encrypter::<ChaCha20Poly1305>(&key, &iv)
     }
 
     fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
-        build_decrypter::<ChaCha20Poly1305>(&key, iv)
+        build_decrypter::<ChaCha20Poly1305>(&key, &iv)
     }
 
     fn key_len(&self) -> usize {
@@ -150,11 +151,11 @@ struct Aes128GcmAead;
 
 impl Tls13AeadAlgorithm for Aes128GcmAead {
     fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
-        build_encrypter::<Aes128Gcm>(&key, iv)
+        build_encrypter::<Aes128Gcm>(&key, &iv)
     }
 
     fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
-        build_decrypter::<Aes128Gcm>(&key, iv)
+        build_decrypter::<Aes128Gcm>(&key, &iv)
     }
 
     fn key_len(&self) -> usize {
@@ -174,29 +175,49 @@ impl Tls13AeadAlgorithm for Aes128GcmAead {
     }
 }
 
-fn build_encrypter<C>(key: &AeadKey, iv: Iv) -> Box<dyn MessageEncrypter>
+fn zeroizing_iv(iv: &Iv) -> SecretBytes<NONCE_LEN> {
+    let mut raw = [0u8; NONCE_LEN];
+    raw.copy_from_slice(iv.as_ref());
+    SecretBytes::new(raw)
+}
+
+fn build_encrypter<C>(key: &AeadKey, iv: &Iv) -> Box<dyn MessageEncrypter>
 where
     C: AeadInOut + KeyInit + Send + Sync + 'static,
 {
     match C::new_from_slice(key.as_ref()) {
-        Ok(cipher) => Box::new(Tls13Cipher { cipher, iv }),
+        Ok(cipher) => Box::new(Tls13Cipher {
+            cipher,
+            iv: zeroizing_iv(iv),
+        }),
         Err(_) => Box::new(InvalidCipher),
     }
 }
 
-fn build_decrypter<C>(key: &AeadKey, iv: Iv) -> Box<dyn MessageDecrypter>
+fn build_decrypter<C>(key: &AeadKey, iv: &Iv) -> Box<dyn MessageDecrypter>
 where
     C: AeadInOut + KeyInit + Send + Sync + 'static,
 {
     match C::new_from_slice(key.as_ref()) {
-        Ok(cipher) => Box::new(Tls13Cipher { cipher, iv }),
+        Ok(cipher) => Box::new(Tls13Cipher {
+            cipher,
+            iv: zeroizing_iv(iv),
+        }),
         Err(_) => Box::new(InvalidCipher),
     }
 }
 
 struct Tls13Cipher<C> {
     cipher: C,
-    iv: Iv,
+    iv: SecretBytes<NONCE_LEN>,
+}
+
+impl<C> Tls13Cipher<C> {
+    #[inline]
+    fn nonce(&self, seq: u64) -> Nonce {
+        let iv = Iv::from(*self.iv.expose_secret());
+        Nonce::new(&iv, seq)
+    }
 }
 
 impl<C> MessageEncrypter for Tls13Cipher<C>
@@ -213,7 +234,7 @@ where
         payload.extend_from_chunks(&msg.payload);
         payload.extend_from_slice(&msg.typ.to_array());
 
-        let nonce = Nonce::new(&self.iv, seq);
+        let nonce = self.nonce(seq);
         let aad = make_tls13_aad(total_len);
         let nonce_bytes = nonce
             .0
@@ -255,7 +276,7 @@ where
         }
 
         let aad = make_tls13_aad(payload.len());
-        let nonce = Nonce::new(&self.iv, seq);
+        let nonce = self.nonce(seq);
         let nonce_bytes = nonce
             .0
             .as_slice()

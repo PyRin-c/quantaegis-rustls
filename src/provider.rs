@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rustls::client::{KeyShareSelection, KeyShareSelector, Resumption};
 use rustls::crypto::{CryptoProvider, KeyProvider, SupportedKxGroup};
-use rustls::server::{NoServerSessionStorage, WebPkiClientVerifier};
+use rustls::server::{NoServerSessionStorage, ProducesTickets, WebPkiClientVerifier};
 use rustls::{CipherSuite, ClientConfig, NamedGroup, RootCertStore, ServerConfig, SignatureScheme};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -59,12 +59,13 @@ pub fn provider_with_policy(policy: &TlsPolicy) -> Result<CryptoProvider, Error>
 }
 
 /// Applies non-provider TLS 1.3 policy invariants (`enable_early_data`, `resumption`, and
-/// policy-aware `kx_selector`) to a finalized [`ClientConfig`].
+/// policy-aware `kx_selector`) to a finalized [`ClientConfig`], after verifying that
+/// `config.crypto_provider()` does not permit algorithms forbidden by `policy`.
 pub fn apply_policy_to_client_config(
     policy: &TlsPolicy,
     config: &mut ClientConfig,
 ) -> Result<(), Error> {
-    policy.validate()?;
+    validate_provider_matches_policy(policy, config.crypto_provider())?;
     config.enable_early_data = false;
     config.kx_selector = &PolicyKeyShareSelector;
     if matches!(policy.resumption(), ResumptionPolicy::Disabled) {
@@ -73,19 +74,95 @@ pub fn apply_policy_to_client_config(
     Ok(())
 }
 
-/// Applies non-provider TLS 1.3 policy invariants (`max_early_data_size`, `session_storage`, and
-/// `send_tls13_tickets`) to a finalized [`ServerConfig`].
+/// Applies non-provider TLS 1.3 policy invariants (`max_early_data_size`, `session_storage`,
+/// stateless `ticketer`, `send_tls13_tickets`, and `max_tls13_tickets`) to a finalized
+/// [`ServerConfig`], after verifying that `config.crypto_provider()` does not permit algorithms
+/// forbidden by `policy`.
 pub fn apply_policy_to_server_config(
     policy: &TlsPolicy,
     config: &mut ServerConfig,
 ) -> Result<(), Error> {
-    policy.validate()?;
+    validate_provider_matches_policy(policy, config.crypto_provider())?;
     config.max_early_data_size = 0;
     if matches!(policy.resumption(), ResumptionPolicy::Disabled) {
         config.session_storage = Arc::new(NoServerSessionStorage {});
+        config.ticketer = Arc::new(DisabledTicketer);
         config.send_tls13_tickets = 0;
+        config.max_tls13_tickets = 0;
     }
     Ok(())
+}
+
+fn validate_provider_matches_policy(
+    policy: &TlsPolicy,
+    active: &CryptoProvider,
+) -> Result<(), Error> {
+    let expected = provider_with_policy(policy)?;
+
+    let allowed_kx: Vec<NamedGroup> = expected.kx_groups.iter().map(|g| g.name()).collect();
+    if active.kx_groups.is_empty()
+        || active
+            .kx_groups
+            .iter()
+            .any(|g| !allowed_kx.contains(&g.name()))
+    {
+        return Err(Error::InvalidPolicy(
+            "config CryptoProvider permits key exchange groups disallowed by TlsPolicy",
+        ));
+    }
+
+    let allowed_suites: Vec<CipherSuite> = expected
+        .cipher_suites
+        .iter()
+        .map(rustls::SupportedCipherSuite::suite)
+        .collect();
+    if active.cipher_suites.is_empty()
+        || active
+            .cipher_suites
+            .iter()
+            .any(|s| !allowed_suites.contains(&s.suite()))
+    {
+        return Err(Error::InvalidPolicy(
+            "config CryptoProvider permits cipher suites disallowed by TlsPolicy",
+        ));
+    }
+
+    let allowed_schemes = expected
+        .signature_verification_algorithms
+        .supported_schemes();
+    let active_schemes = active.signature_verification_algorithms.supported_schemes();
+    if active_schemes.is_empty()
+        || active_schemes
+            .iter()
+            .any(|scheme| !allowed_schemes.contains(scheme))
+    {
+        return Err(Error::InvalidPolicy(
+            "config CryptoProvider permits signature schemes disallowed by TlsPolicy",
+        ));
+    }
+
+    Ok(())
+}
+
+#[derive(Debug)]
+struct DisabledTicketer;
+
+impl ProducesTickets for DisabledTicketer {
+    fn enabled(&self) -> bool {
+        false
+    }
+
+    fn lifetime(&self) -> u32 {
+        0
+    }
+
+    fn encrypt(&self, _plain: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn decrypt(&self, _cipher: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Builds a TLS 1.3-only [`ClientConfig`] configured with `policy` and `roots` (no client auth).
@@ -225,11 +302,23 @@ impl KeyShareSelector for PolicyKeyShareSelector {
         hint: Option<usize>,
         supported: &[&'static dyn SupportedKxGroup],
     ) -> KeyShareSelection {
+        let mut selection = KeyShareSelection::new();
         if let Some(hint) = hint {
-            return KeyShareSelection::new().with(hint);
+            selection.insert(hint);
+            // If a cached hint selects a classical group while a PQ/hybrid group is supported,
+            // continue offering the preferred PQ/hybrid share alongside it so classical fallback
+            // is never sticky when servers upgrade to post-quantum key exchange.
+            if let Some(hint_group) = supported.get(hint)
+                && !Self::is_post_quantum_or_hybrid(hint_group.name())
+                && let Some(pq_idx) = supported
+                    .iter()
+                    .position(|&g| Self::is_post_quantum_or_hybrid(g.name()))
+            {
+                selection.insert(pq_idx);
+            }
+            return selection;
         }
 
-        let mut selection = KeyShareSelection::new();
         if let Some(pq_idx) = supported
             .iter()
             .position(|&g| Self::is_post_quantum_or_hybrid(g.name()))

@@ -9,6 +9,8 @@
 //! - `both`: `SEQUENCE { OCTET STRING (32), OCTET STRING (SK_LEN) }` (tag `0x30`, constant-time
 //!   consistency verified against `from_seed(seed)`)
 
+use std::sync::Arc;
+
 use quantaegis_core::SecretBytes;
 use quantaegis_core::ct::ct_eq_slice;
 use quantaegis_ml_dsa::{MlDsa44, MlDsa65, MlDsa87, ml_dsa_44, ml_dsa_65, ml_dsa_87};
@@ -29,18 +31,19 @@ const OID_ML_DSA_65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0
 /// DER OID value for `id-ml-dsa-87` (`2.16.840.1.101.3.4.3.19`).
 const OID_ML_DSA_87: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
 
-/// Decoded ML-DSA private key and optional validated verifying key.
+/// Decoded ML-DSA private key (stored directly in `Arc` to avoid unzeroized `Box -> Arc` copies)
+/// and optional validated verifying key.
 pub(crate) enum ParsedMlDsaKey {
     MlDsa44 {
-        sk: Box<ml_dsa_44::SigningKey>,
+        sk: Arc<ml_dsa_44::SigningKey>,
         vk: Option<Box<ml_dsa_44::VerifyingKey>>,
     },
     MlDsa65 {
-        sk: Box<ml_dsa_65::SigningKey>,
+        sk: Arc<ml_dsa_65::SigningKey>,
         vk: Option<Box<ml_dsa_65::VerifyingKey>>,
     },
     MlDsa87 {
-        sk: Box<ml_dsa_87::SigningKey>,
+        sk: Arc<ml_dsa_87::SigningKey>,
         vk: Option<Box<ml_dsa_87::VerifyingKey>>,
     },
 }
@@ -133,10 +136,24 @@ pub(crate) fn decode_mldsa_pkcs8_der(der: &[u8]) -> Option<ParsedMlDsaKey> {
         return None;
     }
 
-    // Optional [0] IMPLICIT Attributes
-    if let Some((tag, _attrs, after_attrs)) = parse_der_tlv(rest)
+    // Optional [0] IMPLICIT Attributes (must be canonical DER SEQUENCE of Attribute SEQUENCEs)
+    if let Some((tag, attrs, after_attrs)) = parse_der_tlv(rest)
         && tag == TAG_CTX_0_CONSTRUCTED
     {
+        let mut attr_cur = attrs;
+        while !attr_cur.is_empty() {
+            let (a_tag, a_body, next) = parse_der_tlv(attr_cur)?;
+            if a_tag != TAG_SEQUENCE {
+                return None;
+            }
+            // Each Attribute ::= SEQUENCE { type OBJECT IDENTIFIER, values SET OF ANY }
+            let (oid_tag, _oid, after_oid) = parse_der_tlv(a_body)?;
+            let (values_tag, _vals, attr_extra) = parse_der_tlv(after_oid)?;
+            if oid_tag != TAG_OID || values_tag != 0x31 || !attr_extra.is_empty() {
+                return None;
+            }
+            attr_cur = next;
+        }
         rest = after_attrs;
     }
 
@@ -197,14 +214,15 @@ macro_rules! define_variant_decoder {
                     {
                         return None;
                     }
-                    (Box::new(derived_sk), Some(Box::new(derived_vk)))
+                    (Arc::new(derived_sk), Some(Box::new(derived_vk)))
                 }
                 // expandedKey OCTET STRING (SK_LEN bytes)
                 TAG_OCTET_STRING => {
                     let parsed_sk = $param_mod::SigningKey::from_bytes(choice_val).ok()?;
                     let validated_vk = if let Some(expected_pk) = pub_bytes {
                         let parsed_vk = $param_mod::VerifyingKey::from_bytes(expected_pk).ok()?;
-                        // Validate rho (first 32 bytes) and tr (64-byte H(pk)) match expanded sk.
+                        // Validate rho (first 32 bytes), tr (64-byte H(pk)), and full load-time
+                        // pairwise consistency (s1, s2, t0) against the public key.
                         let rho_matches = ct_eq_slice(
                             &parsed_sk.expose_bytes()[..32],
                             &parsed_vk.as_bytes()[..32],
@@ -214,11 +232,13 @@ macro_rules! define_variant_decoder {
                         if !rho_matches || !tr_matches {
                             return None;
                         }
+                        let pct_sig = parsed_sk.sign_deterministic(b"", &[]).ok()?;
+                        parsed_vk.verify(b"", &[], &pct_sig).ok()?;
                         Some(Box::new(parsed_vk))
                     } else {
                         None
                     };
-                    (Box::new(parsed_sk), validated_vk)
+                    (Arc::new(parsed_sk), validated_vk)
                 }
                 // both SEQUENCE { seed OCTET STRING (32), expandedKey OCTET STRING (SK_LEN) }
                 TAG_SEQUENCE => {
@@ -240,7 +260,7 @@ macro_rules! define_variant_decoder {
                     {
                         return None;
                     }
-                    (Box::new(derived_sk), Some(Box::new(derived_vk)))
+                    (Arc::new(derived_sk), Some(Box::new(derived_vk)))
                 }
                 _ => return None,
             };

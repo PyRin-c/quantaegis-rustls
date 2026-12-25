@@ -68,6 +68,10 @@ impl SignatureVerificationAlgorithm for Ed25519Verifier {
     ) -> Result<(), InvalidSignature> {
         let pk_bytes: [u8; 32] = public_key.try_into().map_err(|_| InvalidSignature)?;
         let vk = Ed25519VerifyingKey::from_bytes(&pk_bytes).map_err(|_| InvalidSignature)?;
+        // RFC 8032 §5.1.3 / NIST SP 800-186: reject non-canonical y >= 2^255 - 19 encodings.
+        if vk.to_edwards().compress().as_bytes() != &pk_bytes {
+            return Err(InvalidSignature);
+        }
         let sig = Ed25519Signature::from_slice(signature).map_err(|_| InvalidSignature)?;
         vk.verify_strict(message, &sig)
             .map_err(|_| InvalidSignature)

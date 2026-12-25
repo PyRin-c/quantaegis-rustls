@@ -16,6 +16,7 @@ use core::fmt;
 use std::sync::Arc;
 
 use ed25519_dalek::Signer as _;
+use p256::ecdsa::signature::RandomizedSigner as _;
 use pkcs8::DecodePrivateKey;
 use quantaegis_ml_dsa::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
 use rustls::crypto::{GetRandomFailed, KeyProvider};
@@ -122,18 +123,9 @@ impl KeyProvider for PqcOnlyKeyProvider {
 
 fn mldsa_to_signing_key(parsed: ParsedMlDsaKey) -> Arc<dyn SigningKey> {
     match parsed {
-        ParsedMlDsaKey::MlDsa44 { sk, vk } => Arc::new(MlDsa44SigningKey {
-            sk: Arc::from(sk),
-            vk,
-        }),
-        ParsedMlDsaKey::MlDsa65 { sk, vk } => Arc::new(MlDsa65SigningKey {
-            sk: Arc::from(sk),
-            vk,
-        }),
-        ParsedMlDsaKey::MlDsa87 { sk, vk } => Arc::new(MlDsa87SigningKey {
-            sk: Arc::from(sk),
-            vk,
-        }),
+        ParsedMlDsaKey::MlDsa44 { sk, vk } => Arc::new(MlDsa44SigningKey { sk, vk }),
+        ParsedMlDsaKey::MlDsa65 { sk, vk } => Arc::new(MlDsa65SigningKey { sk, vk }),
+        ParsedMlDsaKey::MlDsa87 { sk, vk } => Arc::new(MlDsa87SigningKey { sk, vk }),
     }
 }
 
@@ -320,7 +312,11 @@ impl fmt::Debug for EcdsaP256Signer {
 
 impl Signer for EcdsaP256Signer {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, RustlsError> {
-        let sig: p256::ecdsa::DerSignature = self.0.sign(message);
+        let mut rng = OsSecureRandom;
+        let sig: p256::ecdsa::DerSignature = self
+            .0
+            .try_sign_with_rng(&mut rng, message)
+            .map_err(|_| RustlsError::from(GetRandomFailed))?;
         Ok(sig.as_bytes().to_vec())
     }
 
@@ -368,7 +364,11 @@ impl fmt::Debug for EcdsaP384Signer {
 
 impl Signer for EcdsaP384Signer {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, RustlsError> {
-        let sig: p384::ecdsa::DerSignature = self.0.sign(message);
+        let mut rng = OsSecureRandom;
+        let sig: p384::ecdsa::DerSignature = self
+            .0
+            .try_sign_with_rng(&mut rng, message)
+            .map_err(|_| RustlsError::from(GetRandomFailed))?;
         Ok(sig.as_bytes().to_vec())
     }
 

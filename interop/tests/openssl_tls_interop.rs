@@ -19,11 +19,34 @@ use rustls::{
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 
+fn openssl_supports_pqc(path: &Path) -> bool {
+    let Ok(out) = Command::new(path).arg("version").output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(ver) = text.split_whitespace().nth(1) else {
+        return false;
+    };
+    let mut parts = ver.split('.');
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    major > 3 || (major == 3 && minor >= 5)
+}
+
 fn find_openssl() -> PathBuf {
-    if let Ok(explicit) = std::env::var("QUANTAEGIS_OPENSSL") {
-        if !explicit.is_empty() {
-            return PathBuf::from(explicit);
-        }
+    if let Ok(explicit) = std::env::var("QUANTAEGIS_OPENSSL")
+        && !explicit.is_empty()
+    {
+        let p = PathBuf::from(explicit);
+        assert!(
+            openssl_supports_pqc(&p),
+            "QUANTAEGIS_OPENSSL ({}) must be OpenSSL >= 3.5",
+            p.display()
+        );
+        return p;
     }
     for candidate in [
         r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
@@ -31,10 +54,8 @@ fn find_openssl() -> PathBuf {
         "openssl",
     ] {
         let path = PathBuf::from(candidate);
-        if let Ok(out) = Command::new(&path).arg("version").output() {
-            if out.status.success() {
-                return path;
-            }
+        if openssl_supports_pqc(&path) {
+            return path;
         }
     }
     panic!("OpenSSL 3.5+ executable not found; set QUANTAEGIS_OPENSSL");

@@ -16,7 +16,8 @@ use quantaegis_rustls::aead::{
 use quantaegis_rustls::kx::X25519;
 use quantaegis_rustls::{
     Error, OsSecureRandom, PolicyKeyShareSelector, ResumptionPolicy, TlsPolicy, TlsProfile,
-    capabilities, client_config_with_roots, provider, server_config_with_single_cert,
+    apply_policy_to_client_config, capabilities, client_config_with_roots, provider,
+    server_config_with_single_cert,
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, IsCa, Issuer, PKCS_ECDSA_P256_SHA256,
@@ -572,6 +573,8 @@ fn hybrid_required_succeeds_on_hybrid_and_rejects_classical_only_peers() {
     assert!(!client_cfg.enable_early_data);
     assert_eq!(server_cfg.max_early_data_size, 0);
     assert_eq!(server_cfg.send_tls13_tickets, 0);
+    assert_eq!(server_cfg.max_tls13_tickets, 0);
+    assert!(!server_cfg.ticketer.enabled());
 
     let mut client = ClientConnection::new(
         Arc::new(client_cfg),
@@ -830,5 +833,16 @@ fn capabilities_and_policy_key_share_selector_report_truthful_metadata() {
     ));
     assert!(!PolicyKeyShareSelector::is_post_quantum_or_hybrid(
         NamedGroup::X25519
+    ));
+}
+
+#[test]
+fn apply_policy_rejects_mismatched_provider() {
+    let pki = generate_ed25519_pki("QuantAegis Policy Match CA", "localhost");
+    let mut compat_cfg =
+        client_config_with_roots(&TlsPolicy::compatible(), pki.roots).expect("compat");
+    assert!(matches!(
+        apply_policy_to_client_config(&TlsPolicy::pqc_strict(), &mut compat_cfg),
+        Err(Error::InvalidPolicy(_))
     ));
 }

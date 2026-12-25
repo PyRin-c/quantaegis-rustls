@@ -65,3 +65,22 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           arguments: --locked check
+
+  interop:
+    name: Isolated Interop (rustls aws_lc_rs & Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Check interop formatting
+        run: cargo fmt --manifest-path interop/Cargo.toml -- --check
+      - name: Interop Clippy
+        run: cargo clippy --manifest-path interop/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Run rustls aws_lc_rs and Go interop suites
+        run: cargo test --manifest-path interop/Cargo.toml --test rustls_aws_lc_rs_interop --test go_tls_interop --locked
