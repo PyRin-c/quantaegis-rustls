@@ -40,25 +40,12 @@ impl KeyProvider for QuantAegisKeyProvider {
     ) -> Result<Arc<dyn SigningKey>, RustlsError> {
         match &key_der {
             PrivateKeyDer::Pkcs8(pkcs8_der) => {
-                let bytes = pkcs8_der.secret_pkcs8_der();
-                if let Some(mldsa) = decode_mldsa_pkcs8_der(bytes) {
-                    return Ok(mldsa_to_signing_key(mldsa));
-                }
-                if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(bytes) {
-                    return Ok(Arc::new(Ed25519SigningKey(Arc::new(key))));
-                }
-                if let Ok(secret) = p256::SecretKey::from_pkcs8_der(bytes) {
-                    let signing = p256::ecdsa::SigningKey::from(secret);
-                    return Ok(Arc::new(EcdsaP256SigningKey(Arc::new(signing))));
-                }
-                if let Ok(secret) = p384::SecretKey::from_pkcs8_der(bytes) {
-                    let signing = p384::ecdsa::SigningKey::from(secret);
-                    return Ok(Arc::new(EcdsaP384SigningKey(Arc::new(signing))));
-                }
-                Err(RustlsError::General(
-                    "unsupported or invalid PKCS#8 private key (expected ML-DSA-44/65/87, Ed25519, ECDSA P-256, or ECDSA P-384)"
-                        .into(),
-                ))
+                load_standard_pkcs8(pkcs8_der.secret_pkcs8_der()).ok_or_else(|| {
+                    RustlsError::General(
+                        "unsupported or invalid PKCS#8 private key (expected ML-DSA-44/65/87, Ed25519, ECDSA P-256, or ECDSA P-384)"
+                            .into(),
+                    )
+                })
             }
             PrivateKeyDer::Sec1(sec1_der) => {
                 let bytes = sec1_der.secret_sec1_der();
@@ -87,8 +74,8 @@ impl KeyProvider for QuantAegisKeyProvider {
 }
 
 /// Pure-Rust `rustls::crypto::KeyProvider` accepting ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384,
-/// and opt-in Pure-Rust RSA (`2048..=4096` bits) signing keys for TLS 1.3 (`RSA-PSS` only) under
-/// [`crate::CertificatePolicy::AllowClassical`].
+/// and opt-in Pure-Rust RSA (`2048..=4096` bits, DER capped at 8192 bytes before parsing) signing
+/// keys for TLS 1.3 (`RSA-PSS` only) under [`crate::CertificatePolicy::AllowClassical`].
 ///
 /// Never selected under [`crate::CertificatePolicy::PostQuantumOnly`] /
 /// [`crate::TlsProfile::PqcStrict`].
@@ -111,8 +98,9 @@ impl KeyProvider for QuantAegisRsaKeyProvider {
 }
 
 /// Pure-Rust `rustls::crypto::KeyProvider` accepting ML-DSA-44/65/87, Ed25519, ECDSA P-256/P-384,
-/// and opt-in Pure-Rust RSA (`2048..=4096` bits) signing keys for TLS 1.3 + safe TLS 1.2
-/// (`RSA-PSS` and `RSA-PKCS#1 v1.5` SHA-256/384/512; SHA-1 forbidden).
+/// and opt-in Pure-Rust RSA (`2048..=4096` bits, DER capped at 8192 bytes before parsing) signing
+/// keys for TLS 1.3 + safe TLS 1.2 (`RSA-PSS` and `RSA-PKCS#1 v1.5` SHA-256/384/512; SHA-1
+/// forbidden).
 #[cfg(all(feature = "rsa-signing", feature = "tls12"))]
 #[derive(Debug)]
 pub struct QuantAegisRsaTls12KeyProvider;
@@ -139,7 +127,7 @@ fn load_private_key_with_rsa(
     match &key_der {
         PrivateKeyDer::Pkcs8(pkcs8_der) => {
             let bytes = pkcs8_der.secret_pkcs8_der();
-            if let Ok(key) = load_standard_pkcs8(bytes) {
+            if let Some(key) = load_standard_pkcs8(bytes) {
                 return Ok(key);
             }
             if let Ok(rsa_key) = parse_and_validate_rsa_pkcs8(bytes) {
@@ -167,25 +155,22 @@ fn load_private_key_with_rsa(
     }
 }
 
-#[cfg(feature = "rsa-signing")]
-fn load_standard_pkcs8(bytes: &[u8]) -> Result<Arc<dyn SigningKey>, RustlsError> {
+fn load_standard_pkcs8(bytes: &[u8]) -> Option<Arc<dyn SigningKey>> {
     if let Some(mldsa) = decode_mldsa_pkcs8_der(bytes) {
-        return Ok(mldsa_to_signing_key(mldsa));
+        return Some(mldsa_to_signing_key(mldsa));
     }
     if let Ok(key) = ed25519_dalek::SigningKey::from_pkcs8_der(bytes) {
-        return Ok(Arc::new(Ed25519SigningKey(Arc::new(key))));
+        return Some(Arc::new(Ed25519SigningKey(Arc::new(key))));
     }
     if let Ok(secret) = p256::SecretKey::from_pkcs8_der(bytes) {
         let signing = p256::ecdsa::SigningKey::from(secret);
-        return Ok(Arc::new(EcdsaP256SigningKey(Arc::new(signing))));
+        return Some(Arc::new(EcdsaP256SigningKey(Arc::new(signing))));
     }
     if let Ok(secret) = p384::SecretKey::from_pkcs8_der(bytes) {
         let signing = p384::ecdsa::SigningKey::from(secret);
-        return Ok(Arc::new(EcdsaP384SigningKey(Arc::new(signing))));
+        return Some(Arc::new(EcdsaP384SigningKey(Arc::new(signing))));
     }
-    Err(RustlsError::General(
-        "not a standard non-RSA PKCS#8 key".into(),
-    ))
+    None
 }
 
 #[cfg(feature = "rsa-signing")]
@@ -710,5 +695,57 @@ impl Signer for EcdsaP384Signer {
 
     fn scheme(&self) -> SignatureScheme {
         SignatureScheme::ECDSA_NISTP384_SHA384
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mldsa_workspace_retains_capacity_zeroizes_on_return_and_handles_nested_borrow() {
+        let big = ml_dsa_87::SIGNING_WORKSPACE_WORDS;
+        let small = ml_dsa_44::SIGNING_WORKSPACE_WORDS;
+
+        // 1. Grow thread-local buffer to ML-DSA-87 size and verify zeroization on normal exit.
+        let (ptr_big, cap_big) = with_mldsa_signing_workspace(big, |ws| {
+            ws.fill(0xA5A5_5A5A);
+            (ws.as_ptr(), ws.len())
+        });
+        assert_eq!(cap_big, big);
+        MLDSA_SIGN_WORKSPACE.with(|cell| {
+            let buf = cell.borrow();
+            assert!(buf.capacity() >= big);
+            assert!(buf.iter().all(|&w| w == 0));
+        });
+
+        // 2. Subsequent smaller request reuses the exact same backing allocation and zeroizes on
+        //    early error return.
+        let early: Result<*const u32, &'static str> = with_mldsa_signing_workspace(small, |ws| {
+            assert_eq!(ws.as_ptr(), ptr_big);
+            ws.fill(0xDEAD_BEEF);
+            Err("simulated early error")
+        });
+        assert!(early.is_err());
+        MLDSA_SIGN_WORKSPACE.with(|cell| {
+            let buf = cell.borrow();
+            assert_eq!(buf.as_ptr(), ptr_big);
+            assert!(buf.iter().all(|&w| w == 0));
+        });
+
+        // 3. Nested re-entrant borrow falls back cleanly to a separate zeroized allocation.
+        let nested_distinct = with_mldsa_signing_workspace(small, |outer| {
+            outer.fill(0x1111_2222);
+            let outer_ptr = outer.as_ptr();
+            with_mldsa_signing_workspace(small, |inner| {
+                inner.fill(0x3333_4444);
+                inner.as_ptr() != outer_ptr
+            })
+        });
+        assert!(nested_distinct);
+        MLDSA_SIGN_WORKSPACE.with(|cell| {
+            let buf = cell.borrow();
+            assert!(buf.iter().all(|&w| w == 0));
+        });
     }
 }

@@ -2,9 +2,29 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.1`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.2`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
+
+## [0.1.0-alpha.2] - 2026-12-26
+
+### Added
+- **Multi-Host SNI & Dynamic Certificate Rotation Builders**:
+  - Added `server_config_with_cert_resolver`, `server_config_with_cert_resolver_and_client_auth`, `quic_server_config_with_cert_resolver`, and `quic_server_config_with_cert_resolver_and_client_auth`.
+  - Replaced `Require256BitOfferCertResolver` with `PolicyEnforcingCertResolver`, enforcing Category 3+ ML-DSA server keys under `PqcStrict`, RSA signing gating, and in-handshake QUIC 256-bit suite offers even for custom `ResolvesServerCert` implementations.
+- **Opt-In Classical Migration Features (Disabled by Default)**:
+  - `rsa-signing` Cargo feature + `TlsPolicy::with_rsa_signing(true)`: Pure-Rust `2048..=4096`-bit RSA private-key signing (`QuantAegisRsaKeyProvider`, `QuantAegisRsaTls12KeyProvider`) with OS-RNG blinding and an `8192`-byte pre-parse DER cap, strictly restricted to `CertificatePolicy::AllowClassical` (forbidden under `PqcStrict`).
+  - `tls12` Cargo feature + `TlsPolicy::with_tls12_compatible(true)`: Safe Pure-Rust TLS 1.2 fallback (`ECDHE` + `AEAD` only — `AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM` with `ECDSA`/`Ed25519`/`RSA` authentication, zeroizing `HMAC-SHA256`/`HMAC-SHA384` PRF, and mandatory RFC 7627 Extended Master Secret; forbids CBC, RC4, 3DES, SHA-1, and static RSA key exchange), strictly restricted to `TlsProfile::Compatible` TCP-TLS (forbidden under `HybridRequired`, `PqcStrict`, and QUIC).
+- **Zero-Allocation Thread-Local ML-DSA Signing Workspace**:
+  - Reuses a per-thread `ZeroizeOnDrop`-guarded workspace (`MLDSA_SIGN_WORKSPACE`) across ML-DSA-44/65/87 handshakes with an automatic zeroized fallback for re-entrant calls.
+- **Transport & Error Consistency**:
+  - Added `TlsPolicy::is_quic()` and unified `.for_quic()` validation so TCP-TLS builders consistently reject all QUIC-marked policies (including `TlsPolicy::compatible().for_quic()`) and catch builder-order divergence (`for_quic().with_cipher_suites(Require256Bit)`).
+  - Implemented `std::error::Error::source()` on `Error` to expose the inner `rustls::Error` for `Error::TlsConfig`, preserved specific `WebPkiClientVerifier` builder errors, and marked `Capabilities` `#[non_exhaustive]`.
+
+### Changed
+- Expanded CI (`ci.yml`) and `deny.toml` supply-chain gates to test all feature combinations (`default`, `rsa-signing`, `tls12`, `--all-features`), verify MSRV `1.88.0` with `--all-features`, and ban `boring`, `boring-sys`, `zstd-sys`, and `libz-sys`.
+- Expanded integration and unit tests with real ECDSA P-256 / P-384 TLS 1.2 handshakes, real ML-DSA-44 `PolicyEnforcingCertResolver` rejection/acceptance tests, ML-DSA signature verification, and thread-local workspace reuse/zeroization/re-entrancy checks.
+- Updated `README.md`, `SECURITY.md`, `docs/AUDIT_SCOPE.md`, `CONTRIBUTING.md`, `AGENTS.md`, and ADR 0001 to reflect optional migration features, `PolicyEnforcingCertResolver`, custom resolver key-loading guidance, and complete zeroization/traceability inventories.
 
 ## [0.1.0-alpha.1] - 2026-12-26
 

@@ -1,8 +1,9 @@
-//! Explicit TLS 1.3 security policy profiles.
+//! Explicit TLS and QUIC security policy profiles.
 //!
 //! Unlike `quantaegis-sdk::SecurityPolicy` (which governs offline KEM/envelope/signature
 //! operations), [`TlsPolicy`] separates TLS-specific dimensions: key exchange, cipher suites,
-//! certificate/handshake authentication, session resumption, and 0-RTT early data.
+//! certificate/handshake authentication, session resumption, transport mode (TCP-TLS vs QUIC),
+//! and explicitly opt-in classical migration features.
 
 use rustls::CipherSuite;
 
@@ -184,6 +185,19 @@ impl TlsPolicy {
         self.tls12_compatible
     }
 
+    /// Returns whether this policy has been marked for QUIC transport via [`Self::for_quic`] or
+    /// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`].
+    ///
+    /// QUIC-marked policies are rejected by TCP-TLS builders (`client_config_*` /
+    /// `server_config_*`) and must be used with `quic_*_config_*` helpers.
+    pub const fn is_quic(&self) -> bool {
+        self.quic_mode
+            || matches!(
+                self.cipher_suites,
+                CipherSuitePolicy::Prefer256BitWithQuicInitialAes128
+            )
+    }
+
     /// Explicitly enables or disables opt-in Pure-Rust RSA private-key loading and signing
     /// (`2048..=4096`-bit keys with RSA blinding).
     ///
@@ -217,10 +231,14 @@ impl TlsPolicy {
         self
     }
 
-    /// Opts a strict policy into QUIC compatibility by switching [`CipherSuitePolicy::Require256Bit`]
-    /// to [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] (required by RFC 9001 §5.2 and
+    /// Marks this policy for QUIC transport and adapts [`CipherSuitePolicy::Require256Bit`] to
+    /// [`CipherSuitePolicy::Prefer256BitWithQuicInitialAes128`] (required by RFC 9001 §5.2 and
     /// `rustls 0.23` for QUIC Initial packets) while preserving all key-exchange, authentication,
     /// and resumption invariants.
+    ///
+    /// Call `.for_quic()` **after** any [`Self::with_cipher_suites`] override; policies marked for
+    /// QUIC are rejected by TCP-TLS builders (`client_config_*` / `server_config_*`) and are
+    /// incompatible with `with_tls12_compatible(true)`.
     #[must_use]
     pub const fn for_quic(mut self) -> Self {
         self.quic_mode = true;
@@ -300,6 +318,11 @@ impl TlsPolicy {
 
     /// Validates that all policy dimensions are internally consistent and fail-closed.
     pub const fn validate(&self) -> Result<(), Error> {
+        if self.quic_mode && matches!(self.cipher_suites, CipherSuitePolicy::Require256Bit) {
+            return Err(Error::InvalidPolicy(
+                "QUIC policies cannot use CipherSuitePolicy::Require256Bit (call .for_quic() after configuring cipher suites)",
+            ));
+        }
         if self.rsa_signing && !matches!(self.certificates, CertificatePolicy::AllowClassical) {
             return Err(Error::InvalidPolicy(
                 "RSA private-key signing requires CertificatePolicy::AllowClassical",
@@ -421,6 +444,20 @@ mod tests {
             TlsPolicy::pqc_strict().with_resumption(ResumptionPolicy::EnabledWithoutEarlyData);
         assert!(matches!(
             bad_res_strict.validate(),
+            Err(Error::InvalidPolicy(_))
+        ));
+
+        // QUIC marker and cipher suite policy must remain consistent regardless of builder order.
+        let quic_compat = TlsPolicy::compatible().for_quic();
+        assert!(quic_compat.is_quic());
+        assert_eq!(quic_compat.validate(), Ok(()));
+
+        let diverged_quic = TlsPolicy::pqc_strict()
+            .for_quic()
+            .with_cipher_suites(CipherSuitePolicy::Require256Bit);
+        assert!(diverged_quic.is_quic());
+        assert!(matches!(
+            diverged_quic.validate(),
             Err(Error::InvalidPolicy(_))
         ));
     }

@@ -2,7 +2,7 @@
 
 ## Maturity & Production Readiness Status
 
-> **Current Maturity: Pre-`1.0.0` (`0.1.0-alpha.1`, Pre-Audit) — External Audit Not Completed**
+> **Current Maturity: Pre-`1.0.0` (`0.1.0-alpha.2`, Pre-Audit) — External Audit Not Completed**
 >
 > `quantaegis-rustls` has completed internal security reviews, cross-implementation interoperability
 > testing, deterministic & LibFuzzer fuzzing, and traceability documentation
@@ -26,11 +26,11 @@
 - **Memory safety**: `#![forbid(unsafe_code)]` across the entire crate; `unwrap_used`, `expect_used`, and `panic` denied by Clippy.
 - **No implicit fallback**: Disallowed algorithms are excluded from the constructed `CryptoProvider`; strict policies fail closed instead of downgrading.
 - **No `hazmat` or `sha1` in standard builds**: `quantaegis-*/hazmat`, `rsa/hazmat`, and `sha1` are forbidden in standard builds (enforced by `deny.toml` and CI via `cargo tree --target all -e features`).
-- **Pure-Rust supply chain**: Standard builds forbid `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, `aws-lc-fips-sys`, and `num-bigint-dig`.
+- **Pure-Rust supply chain**: Standard builds forbid `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, `aws-lc-fips-sys`, `boring`, `boring-sys`, `zstd-sys`, `libz-sys`, and `num-bigint-dig`.
 - **Standards fidelity**: TLS hybrid key exchange follows RFC 10024 (`X25519MLKEM768` = `ML-KEM-768 || X25519` [64 B], `SECP256R1MLKEM768` = `secp256r1 || ML-KEM-768` [64 B], `SECP384R1MLKEM1024` = `secp384r1 || ML-KEM-1024` [80 B]). QuantAegis's generic `X-Wing` combiner is never registered as TLS `X25519MLKEM768`.
 - **Verification-only RSA by default (opt-in migration signing)**: Public WebPKI RSA (`2048..=8192` bits) is supported for verification under `CertificatePolicy::AllowClassical`. Default builds (`default = []`) and `QuantAegisKeyProvider` / `PqcOnlyKeyProvider` forbid RSA private-key loading and signing. Pure-Rust RSA signing (`2048..=4096` bits with OS-RNG blinding) and safe ECDHE+AEAD TLS 1.2 fallback (with RFC 7627 EMS enforced; no CBC, SHA-1, RC4, 3DES, or static RSA KX) are strictly opt-in via Cargo features (`rsa-signing`, `tls12`) **and** explicit `TlsPolicy` methods, and remain forbidden under `PqcStrict`.
 - **Secret hygiene**: Secret keys, ephemeral scalars, intermediate ECDH points/coordinates, per-record/per-packet nonces, and shared secrets are zeroized on drop and redacted in `Debug` / `Display` / error messages.
-- **QUIC wrapper caveat (`quinn 0.11`)**: `quinn 0.11`'s `QuicClientConfig` does not expose `negotiated_cipher_suite()` to callers (preventing post-handshake `verify_quic_connection_policy` checks against a peer server downgrading to `TLS_AES_128_GCM_SHA256`), and `quinn/rustls-aws-lc-rs` / `quinn/rustls-ring` pull in a native backend for RFC 9001 §5.8 Retry tags. Server-side `quantaegis-rustls` enforces 256-bit 1-RTT suites in-handshake via `Require256BitOfferCertResolver`.
+- **QUIC wrapper caveat (`quinn 0.11`)**: `quinn 0.11`'s `QuicClientConfig` does not expose `negotiated_cipher_suite()` to callers (preventing post-handshake `verify_quic_connection_policy` checks against a peer server downgrading to `TLS_AES_128_GCM_SHA256`), and `quinn/rustls-aws-lc-rs` / `quinn/rustls-ring` pull in a native backend for RFC 9001 §5.8 Retry tags. Server-side `quantaegis-rustls` enforces 256-bit 1-RTT suites in-handshake via `PolicyEnforcingCertResolver`.
 
 ## Reporting a Vulnerability
 

@@ -50,7 +50,14 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::TlsConfig(err) => Some(err),
+            _ => None,
+        }
+    }
+}
 
 impl From<rustls::Error> for Error {
     fn from(err: rustls::Error) -> Self {
@@ -91,5 +98,17 @@ mod tests {
             }
         );
         assert_ne!(Error::InvalidKeyShare.to_string(), "");
+    }
+
+    #[test]
+    fn exposes_inner_rustls_error_via_source() {
+        use std::error::Error as _;
+
+        let wrapped = Error::from(rustls::Error::InappropriateHandshakeMessage {
+            expect_types: vec![],
+            got_type: rustls::HandshakeType::ClientHello,
+        });
+        assert!(wrapped.source().is_some());
+        assert!(Error::CryptoFailure.source().is_none());
     }
 }

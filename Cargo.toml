@@ -1,10 +1,10 @@
 [package]
 name = "quantaegis-rustls"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
-description = "Pure-Rust, QuantAegis-centered post-quantum CryptoProvider for rustls (TLS 1.3 & QUIC, pre-1.0)."
+description = "Pure-Rust, QuantAegis-centered post-quantum CryptoProvider for rustls (TLS 1.3, QUIC & opt-in migration features, pre-1.0)."
 repository = "https://github.com/PyRin-c/quantaegis-rustls"
 documentation = "https://docs.rs/quantaegis-rustls"
 authors = ["PyRin"]

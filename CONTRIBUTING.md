@@ -4,11 +4,11 @@ Thank you for your interest in contributing to `quantaegis-rustls`.
 
 ## Security & Architecture Guardrails
 
-1. **Pure-Rust standard build**: Standard builds and root tests MUST NOT introduce `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, `aws-lc-fips-sys`, `sha1`, `num-bigint-dig`, `quantaegis-hybrid`, or `quantaegis-sdk`.
+1. **Pure-Rust standard build**: Standard builds and root tests MUST NOT introduce `openssl`, `openssl-sys`, `ring`, `aws-lc-rs`, `aws-lc-sys`, `aws-lc-fips-sys`, `boring`, `boring-sys`, `zstd-sys`, `libz-sys`, `sha1`, `num-bigint-dig`, `quantaegis-hybrid`, or `quantaegis-sdk`.
 2. **No `hazmat` features**: Never activate `quantaegis-*/hazmat` or `rsa/hazmat` in standard builds.
 3. **Memory & panic safety**: `#![forbid(unsafe_code)]` is enforced crate-wide, and `clippy::{unwrap_used, expect_used, panic}` are denied. Untrusted peer inputs must never panic.
 4. **Isolated workspaces**: Any differential interop, benchmark, or fuzzing harness that links `aws-lc-rs`, `quinn`, `libfuzzer-sys`, or external peers must live exclusively inside `interop/`, `benches/`, or `fuzz/`.
-5. **Standards fidelity**: Never substitute `QuantAegis`'s generic X-Wing combiner for RFC 10024 TLS `X25519MLKEM768`, and never enable RSA private-key signing or `RSA_PKCS1_*` in TLS 1.3 `CertificateVerify`.
+5. **Standards fidelity**: Never substitute `QuantAegis`'s generic X-Wing combiner for RFC 10024 TLS `X25519MLKEM768`, never enable RSA signing or TLS 1.2 by default or under `PqcStrict`, and never permit `RSA_PKCS1_*` in TLS 1.3 `CertificateVerify`.
 
 ## Verification Before Opening a Pull Request
 
