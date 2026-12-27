@@ -9,18 +9,16 @@
 
 #![allow(clippy::expect_used)]
 
-use quantaegis_rustls::QUIC_INITIAL_SUITE;
+#[path = "support/quic_fuzz.rs"]
+mod quic_fuzz;
+
 use quantaegis_rustls::key_provider::{PqcOnlyKeyProvider, QuantAegisKeyProvider};
 use quantaegis_rustls::kx::{
     MLKEM768, MLKEM1024, SECP256R1, SECP256R1MLKEM768, SECP384R1, SECP384R1MLKEM1024, X25519,
     X25519MLKEM768,
 };
-use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
 use quantaegis_rustls::signature::ALL_SUPPORTED_ALGORITHMS;
-use rustls::Side;
 use rustls::crypto::KeyProvider;
-use rustls::crypto::cipher::{AeadKey, Iv};
-use rustls::quic::Version;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
 
 struct XorShift64(u64);
@@ -145,19 +143,49 @@ fn fuzz_smoke_signature_verifiers_reject_malformed_inputs() {
 }
 
 #[test]
+fn quic_fuzz_keys_replay_for_the_same_input_prefix() {
+    let mut prng = XorShift64(0xBF58_476D_1CE4_E5B9);
+    let prefix = prng.next_u64().to_be_bytes();
+    let replay = quic_fuzz::keys(prefix);
+    let other = quic_fuzz::keys(prng.next_u64().to_be_bytes());
+    for ((sender, receiver), different) in quic_fuzz::keys(prefix).iter().zip(replay).zip(other) {
+        let mut buf = b"replay".to_vec();
+        let tag = sender
+            .packet
+            .encrypt_in_place(1, b"hdr", &mut buf)
+            .expect("seal");
+        buf.extend_from_slice(tag.as_ref());
+        assert!(
+            different
+                .packet
+                .decrypt_in_place(1, b"hdr", &mut buf.clone())
+                .is_err()
+        );
+
+        let mut first = 0x43;
+        let mut pn = [0, 0, 0, 1];
+        let sample = &buf[..sender.header.sample_len()];
+        sender
+            .header
+            .encrypt_in_place(sample, &mut first, &mut pn)
+            .expect("mask");
+        receiver
+            .header
+            .decrypt_in_place(sample, &mut first, &mut pn)
+            .expect("unmask");
+        assert_eq!((first, pn), (0x43, [0, 0, 0, 1]));
+        let plain = receiver
+            .packet
+            .decrypt_in_place(1, b"hdr", &mut buf)
+            .expect("open");
+        assert_eq!(plain, b"replay");
+    }
+}
+
+#[test]
 fn fuzz_smoke_quic_header_protection_atomicity_and_packet_decrypt() {
     let mut prng = XorShift64(0xBF58_476D_1CE4_E5B9);
-    let init = QUIC_INITIAL_SUITE.keys(b"fuzz-smoke", Side::Client, Version::V1);
-    let hp_keys = [
-        init.local.header,
-        QUIC_AES_256_GCM.header_protection_key(AeadKey::from([0x11u8; 32])),
-        QUIC_CHACHA20_POLY1305.header_protection_key(AeadKey::from([0x22u8; 32])),
-    ];
-    let pkt_keys = [
-        init.local.packet,
-        QUIC_AES_256_GCM.packet_key(AeadKey::from([0x33u8; 32]), Iv::from([0x44u8; 12])),
-        QUIC_CHACHA20_POLY1305.packet_key(AeadKey::from([0x55u8; 32]), Iv::from([0x66u8; 12])),
-    ];
+    let keys = quic_fuzz::keys(prng.next_u64().to_be_bytes());
 
     for i in 0..256usize {
         let sample_len = i % 20;
@@ -172,7 +200,8 @@ fn fuzz_smoke_quic_header_protection_atomicity_and_packet_decrypt() {
         let mut pn_orig = vec![0u8; pn_len];
         prng.fill(&mut pn_orig);
 
-        for hp in &hp_keys {
+        for key in &keys {
+            let hp = &key.header;
             let mut first = first_orig;
             let mut pn = pn_orig.clone();
             if hp.encrypt_in_place(&sample, &mut first, &mut pn).is_err() {
@@ -192,7 +221,8 @@ fn fuzz_smoke_quic_header_protection_atomicity_and_packet_decrypt() {
 
         let mut ct = vec![0u8; i % 64];
         prng.fill(&mut ct);
-        for pk in &pkt_keys {
+        for key in &keys {
+            let pk = &key.packet;
             let mut a = ct.clone();
             assert!(pk.decrypt_in_place(i as u64, &sample, &mut a).is_err());
             let mut b = ct.clone();

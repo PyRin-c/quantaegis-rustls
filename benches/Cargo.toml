@@ -18,6 +18,7 @@ quantaegis-rustls = { path = ".." }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum"] }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
+zeroize = "1"
 
 [[bench]]
 name = "tls_and_quic"

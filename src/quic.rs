@@ -511,25 +511,13 @@ pub type QuicKeys = quic::Keys;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use rustls::crypto::cipher::Iv;
-    use rustls::crypto::tls13::OkmBlock;
+    mod keys;
+
+    use keys::{assert_matches, expand_label, random_iv, random_key};
     use rustls::quic::PacketKey;
 
     use super::{AeadKeyInit, Aes128Gcm, QuicPacketKey};
     use crate::aead::TLS13_AES_128_GCM_SHA256_INNER;
-
-    fn hkdf_expand_label(secret: &[u8], label: &[u8], out: &mut [u8]) {
-        let okm = OkmBlock::new(secret);
-        let expander = TLS13_AES_128_GCM_SHA256_INNER
-            .hkdf_provider
-            .expander_for_okm(&okm);
-        let len_be = u16::try_from(out.len())
-            .expect("label output fits u16")
-            .to_be_bytes();
-        let full_label_len = u8::try_from(6 + label.len()).expect("label len fits u8");
-        let info: &[&[u8]] = &[&len_be, &[full_label_len], b"tls13 ", label, &[0]];
-        expander.expand_slice(info, out).expect("hkdf expand label");
-    }
 
     #[test]
     fn multipath_quic_picoquic_aes128_kat() {
@@ -547,14 +535,11 @@ mod tests {
             114, 173, 234, 254,
         ];
 
-        let mut key_bytes = [0u8; 16];
-        let mut iv_bytes = [0u8; 12];
-        hkdf_expand_label(MP_SECRET, b"quic key", &mut key_bytes);
-        hkdf_expand_label(MP_SECRET, b"quic iv", &mut iv_bytes);
-
+        let hkdf = TLS13_AES_128_GCM_SHA256_INNER.hkdf_provider;
+        let key = expand_label::<16>(hkdf, MP_SECRET, b"quic key");
         let packet = QuicPacketKey {
-            cipher: Aes128Gcm::new_from_slice(&key_bytes).expect("16-byte AES-128 key"),
-            iv: super::zeroizing_iv(&Iv::from(iv_bytes)),
+            cipher: Aes128Gcm::new_from_slice(key.expose_secret()).expect("16-byte AES-128 key"),
+            iv: expand_label(hkdf, MP_SECRET, b"quic iv"),
             confidentiality_limit: 1 << 23,
             integrity_limit: 1 << 52,
         };
@@ -584,33 +569,28 @@ mod tests {
     fn zeroizing_nonce_matches_rustls_nonce_bit_for_bit() {
         use rustls::crypto::cipher::Nonce;
 
-        let raw_iv = [
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98,
-        ];
-        let iv = Iv::from(raw_iv);
+        let iv = random_iv();
         let z_iv = super::zeroizing_iv(&iv);
 
         for pn in [0u64, 1, 654_360_564, u64::MAX] {
             let expected = Nonce::new(&iv, pn);
             let actual = super::derive_zeroizing_nonce(&z_iv, None, pn);
-            assert_eq!(actual.expose_secret(), &expected.0);
+            assert_matches(&actual, expected.0);
 
             for path_id in [0u32, 1, 2, 0xDEAD_BEEF, u32::MAX] {
                 let expected_mp = Nonce::for_path(path_id, &iv, pn);
                 let actual_mp = super::derive_zeroizing_nonce(&z_iv, Some(path_id), pn);
-                assert_eq!(actual_mp.expose_secret(), &expected_mp.0);
+                assert_matches(&actual_mp, expected_mp.0);
             }
         }
     }
 
     #[test]
     fn invalid_quic_keys_fail_closed_and_limits_match_rfc9001() {
-        use rustls::crypto::cipher::AeadKey;
         use rustls::{Error as RustlsError, Side, quic::Version};
 
         // 32-byte AeadKey passed to AES-128-GCM must produce fail-closed Invalid* keys with 0 limits.
-        let invalid_pk =
-            super::QUIC_AES_128_GCM.packet_key(AeadKey::from([0xAA; 32]), Iv::from([0xBB; 12]));
+        let invalid_pk = super::QUIC_AES_128_GCM.packet_key(random_key(), random_iv());
         assert_eq!(invalid_pk.confidentiality_limit(), 0);
         assert_eq!(invalid_pk.integrity_limit(), 0);
         let mut buf = [0u8; 32];
@@ -631,7 +611,7 @@ mod tests {
             Err(RustlsError::DecryptError)
         ));
 
-        let invalid_hp = super::QUIC_AES_128_GCM.header_protection_key(AeadKey::from([0xCC; 32]));
+        let invalid_hp = super::QUIC_AES_128_GCM.header_protection_key(random_key());
         let mut first = 0x41u8;
         let mut pn = [0x01, 0x02];
         assert!(matches!(
@@ -651,13 +631,11 @@ mod tests {
         assert_eq!(aes128.confidentiality_limit(), 1 << 23);
         assert_eq!(aes128.integrity_limit(), 1 << 52);
 
-        let aes256 =
-            super::QUIC_AES_256_GCM.packet_key(AeadKey::from([0x11; 32]), Iv::from([0x22; 12]));
+        let aes256 = super::QUIC_AES_256_GCM.packet_key(random_key(), random_iv());
         assert_eq!(aes256.confidentiality_limit(), 1 << 23);
         assert_eq!(aes256.integrity_limit(), 1 << 52);
 
-        let chacha = super::QUIC_CHACHA20_POLY1305
-            .packet_key(AeadKey::from([0x33; 32]), Iv::from([0x44; 12]));
+        let chacha = super::QUIC_CHACHA20_POLY1305.packet_key(random_key(), random_iv());
         assert_eq!(chacha.confidentiality_limit(), u64::MAX);
         assert_eq!(chacha.integrity_limit(), 1 << 36);
     }
