@@ -2,9 +2,14 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.2`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.3`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
+
+## [0.1.0-alpha.3] - 2026-12-28
+
+### Changed
+- Upgraded QuantAegis Layer 1 PQC dependencies (`quantaegis-core`, `quantaegis-ml-dsa`, `quantaegis-ml-kem`, and transitive `quantaegis-sha3`) from `0.3.0` to `0.3.1`, picking up reduced buffer copies/allocations/stack usage and zeroized FIPS hash/SHAKE intermediate hardening.
 
 ## [0.1.0-alpha.2] - 2026-12-26
 

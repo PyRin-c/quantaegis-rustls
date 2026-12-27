@@ -7,7 +7,7 @@
 
 A **Pure-Rust**, `#![forbid(unsafe_code)]` cryptographic provider for [`rustls`](https://github.com/rustls/rustls) (`0.23.x`) centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (**ML-KEM** / **ML-DSA**), with full **TLS 1.3** and **QUIC** (RFC 9001 / RFC 9369 / Multipath) support and **zero native C cryptographic dependencies** (no OpenSSL, AWS-LC, or `ring`).
 
-> **Pre-`1.0.0` Status (`0.1.0-alpha.2`)**
+> **Pre-`1.0.0` Status (`0.1.0-alpha.3`)**
 > An independent third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP validation is claimed. Review [SECURITY.md](SECURITY.md) and [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) before evaluating in sensitive environments.
 
 ---
@@ -39,7 +39,7 @@ Minimum Supported Rust Version (MSRV): **Rust 1.88** (Edition 2024).
 
 ```toml
 [dependencies]
-quantaegis-rustls = "0.1.0-alpha.2"
+quantaegis-rustls = "0.1.0-alpha.3"
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 ```
 
@@ -54,7 +54,7 @@ Default builds (`default = []`) are **TLS 1.3 & QUIC only** with **verification-
 
 ```toml
 # Optional migration features (only if serving legacy RSA certificates or TLS 1.2 clients):
-quantaegis-rustls = { version = "0.1.0-alpha.2", features = ["rsa-signing", "tls12"] }
+quantaegis-rustls = { version = "0.1.0-alpha.3", features = ["rsa-signing", "tls12"] }
 ```
 
 ---

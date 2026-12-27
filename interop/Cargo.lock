@@ -851,15 +851,15 @@ dependencies = [
 
 [[package]]
 name = "quantaegis-core"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d4e61385cbf9135a87830fb8d32225c60459e573438329e80ef44d797d43421"
+checksum = "111a886647cd37a6153fe8fb32770c38793ce6bed95cc55610be4bd80e703080"
 
 [[package]]
 name = "quantaegis-ml-dsa"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f596a68a4283cc6b84b2cae66539930981d3473584857994faeee15e67c8b330"
+checksum = "422a10433289586333bf3f2e59852ef7da24e422bd5e9009a14c958801edfcb5"
 dependencies = [
  "quantaegis-core",
  "quantaegis-sha3",
@@ -867,9 +867,9 @@ dependencies = [
 
 [[package]]
 name = "quantaegis-ml-kem"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4404c8c85a7715862785aea72ac764f6ec7291ede406c93bfc4c758d78e4726"
+checksum = "8a25dff1eb3a7978bc03e2006391bce61401a3114ac32f17da6e5aa6381b8f0c"
 dependencies = [
  "quantaegis-core",
  "quantaegis-sha3",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "quantaegis-rustls"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -915,9 +915,9 @@ dependencies = [
 
 [[package]]
 name = "quantaegis-sha3"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35e58c72631c343b51a9e076ae23269ea1b6720e7f0eb8c3f9230baf5e4e805c"
+checksum = "4b60e492623ff155d38f2a240d8a27f47ee3d21dd8c5213e3e9a6a095857b23c"
 dependencies = [
  "quantaegis-core",
 ]

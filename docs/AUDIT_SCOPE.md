@@ -5,7 +5,7 @@
 
 ## 1. Crate & Architecture Summary
 
-- **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.2`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-1.0 alpha preview)
+- **Crate**: `quantaegis-rustls` (`v0.1.0-alpha.3`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-1.0 alpha preview)
 - **Architecture**: Standalone Pure-Rust `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives + audited Pure-Rust dependencies; zero resolved native C crypto or compression crates (`openssl*`, `aws-lc-*`, `ring`, `boring*`, `zstd-sys`, `libz-sys`, `sha1`, `num-bigint-dig`) across all targets (`cargo tree --locked --all-features --target all -e features`; note that `Cargo.lock` retains an inactive optional metadata entry for `ring` under `rustls-webpki` when `default-features = false`); `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`.
 - **Feature Matrix**:
   - `default = []`: TLS 1.3 & QUIC only, RSA verification-only.
