@@ -6,36 +6,25 @@
 - [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc --all-features --locked --no-deps`.
 - [x] Root test suite (unit + RFC 10024 KX + TLS 1.3 + ML-DSA/mTLS + QUIC RFC 9001/9369 + RSA WebPKI verify + deterministic fuzz smoke) passing 100% under `--locked`.
 - [x] Runnable example `cargo run --example pqc_tls_demo --locked` verified end to end.
-- [x] Pure-Rust supply-chain gate clean across all targets (`cargo tree --locked --all-features --target all -e features`): 0 forbidden crates (`openssl*`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, `sha1`, `num-bigint-dig`), 0 `hazmat`/`sha1` features, 0 duplicate crate versions in the resolved dependency graph (`cargo tree --locked --target all -d`).
+- [x] Pure-Rust supply-chain gate clean across all targets (`cargo tree --locked --all-features --target all -e features`): 0 forbidden crates (`openssl*`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, `sha1`, `num-bigint-dig`), 0 `hazmat`/`sha1` features on `quantaegis-*` or `rsa`, 0 duplicate crate versions in the resolved dependency graph (`cargo tree --locked --target all -d`).
 - [x] Isolated `interop/` suite passing against `rustls (aws_lc_rs)`, Go 1.25+, OpenSSL 3.5+/4.x, and real UDP `quinn`.
 - [x] Isolated `benches/` Criterion comparison verified (`--bench tls_and_quic --locked -- --quick`).
 - [x] Isolated `fuzz/` workspace locked (`fuzz/Cargo.lock`) and formatted.
 - [x] Internal adversarial security reviews completed with 0 Critical / 0 High open findings.
 - [x] `docs/AUDIT_SCOPE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `README.md` truthfully state pre-`1.0.0` / audit-not-completed / non-FIPS status.
 
-## 2. GitHub Repository Publication & CI Verification (Next Action)
+## 2. GitHub Checks Before Release
 
-Run from the repository root once ready to publish and trigger GitHub Actions:
+- [ ] Open a release PR against `main` and follow the [review process](../CONTRIBUTING.md#pull-requests-and-review). Verify that the branch is up to date and all required [CI checks](../.github/workflows/ci.yml) pass.
+- [ ] Confirm that [CodeQL](../.github/workflows/codeql.yml) reports results for Rust, GitHub Actions and the Go interop peer. Review new [code scanning alerts](https://github.com/PyRin-c/quantaegis-rustls/security/code-scanning).
+- [ ] Run the [scheduled security workflow](../.github/workflows/security.yml) manually and check the libFuzzer and cargo-deny results.
+- [ ] Verify that the [private vulnerability reporting link](../SECURITY.md#reporting-a-vulnerability) works.
 
-```sh
-# 1. Confirm GitHub CLI authentication:
-gh auth status
+### OpenSSF Scorecard follow-up
 
-# 2. Create repository and push `main` (use `--public` or `--private`):
-gh repo create PyRin-c/quantaegis-rustls --public --source . --remote origin --push
-
-# 3. Enable GitHub Private Vulnerability Reporting (disabled by default on new repos):
-gh api -X PUT repos/PyRin-c/quantaegis-rustls/private-vulnerability-reporting
-
-# 4. Verify all GitHub Actions jobs pass on main:
-#    - lint-and-test (ubuntu-latest, windows-latest, macos-latest)
-#    - msrv (Rust 1.88.0)
-#    - deny (cargo-deny --locked check)
-#    - fuzz-check (nightly compile check for fuzz/ --locked)
-#    - benches-check (benches/ clippy & smoke test --locked)
-#    - interop (rustls aws_lc_rs, QUIC, quinn, Go)
-#    - Manual trigger of .github/workflows/security.yml (libFuzzer + cargo-deny)
-```
+- Apply the [`main` ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30504463) to administrators, require branches to be up to date and dismiss stale approvals. Before requiring code owner and last-push approval, ensure that each path in [CODEOWNERS](../.github/CODEOWNERS) has another eligible reviewer.
+- The [Maintained check](https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained) needs more than 90 days of repository history. Review the [weekly Scorecard results](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/scorecard.yml) once the repository reaches that age.
+- For the [OpenSSF Best Practices self-assessment](https://www.bestpractices.dev/en/projects/new), use `https://github.com/PyRin-c/quantaegis-rustls` as the repository URL. Support answers with the [security policy](../SECURITY.md), [contribution guide](../CONTRIBUTING.md), [test evidence](AUDIT_SCOPE.md) and [release history](../CHANGELOG.md).
 
 ## 3. Stage 3 (`pre-audit`) → Stage 4 (`audited`) Exit Criteria
 
