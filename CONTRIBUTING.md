@@ -10,6 +10,17 @@ Thank you for your interest in contributing to `quantaegis-rustls`.
 4. **Isolated workspaces**: Any differential interop, benchmark, or fuzzing harness that links `aws-lc-rs`, `quinn`, `libfuzzer-sys`, or external peers must live exclusively inside `interop/`, `benches/`, or `fuzz/`.
 5. **Standards fidelity**: Never substitute `QuantAegis`'s generic X-Wing combiner for RFC 10024 TLS `X25519MLKEM768`, never enable RSA signing or TLS 1.2 by default or under `PqcStrict`, and never permit `RSA_PKCS1_*` in TLS 1.3 `CertificateVerify`.
 
+## Pull Requests and Review
+
+Use a pull request for changes to `main`, including maintainer and dependency updates.
+Keep the branch up to date and check the [CI](.github/workflows/ci.yml) and
+[CodeQL](.github/workflows/codeql.yml) results before merging.
+
+Ask another maintainer to review the latest diff when one is available.
+For external contributions and Dependabot updates, review the changes and record
+approval on GitHub before merging. Request a fresh review if the diff changes.
+Automated checks alone do not count as independent review.
+
 ## Verification Before Opening a Pull Request
 
 ```sh
