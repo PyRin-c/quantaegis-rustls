@@ -10,12 +10,16 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use quantaegis_rustls::aead::{TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256};
 use quantaegis_rustls::kx::X25519MLKEM768;
 use quantaegis_rustls::quic::{QUIC_AES_256_GCM, QUIC_CHACHA20_POLY1305};
-use quantaegis_rustls::{TlsPolicy, client_config_with_roots, server_config_with_single_cert};
+use quantaegis_rustls::{
+    OsSecureRandom, TlsPolicy, client_config_with_roots, server_config_with_single_cert,
+};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ED25519};
-use rustls::crypto::cipher::{AeadKey, Iv};
+use rustls::crypto::cipher::{AeadKey, Iv, NONCE_LEN};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs};
+use rustls::quic::{Algorithm, PacketKey};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use zeroize::Zeroizing;
 
 fn make_ed25519_pki() -> (
     RootCertStore,
@@ -152,6 +156,14 @@ fn bench_tls13_handshakes(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_packet_key(alg: &dyn Algorithm) -> Box<dyn PacketKey> {
+    let mut key = Zeroizing::<[u8; 32]>::default();
+    let mut iv = Zeroizing::<[u8; NONCE_LEN]>::default();
+    OsSecureRandom::fill_bytes(key.as_mut()).expect("benchmark key");
+    OsSecureRandom::fill_bytes(iv.as_mut()).expect("benchmark IV");
+    alg.packet_key(AeadKey::from(*key), Iv::from(*iv))
+}
+
 fn bench_quic_1rtt_aead(c: &mut Criterion) {
     let mut group = c.benchmark_group("quic/1rtt_encrypt_decrypt");
     for &size in &[1200usize, 16_384] {
@@ -169,53 +181,30 @@ fn bench_quic_1rtt_aead(c: &mut Criterion) {
                 aws_lc_rs::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
             ),
         ] {
-            let qa_pk = qa_alg.packet_key(AeadKey::from([0x11u8; 32]), Iv::from([0x22u8; 12]));
-            let aws_pk = aws_suite
-                .tls13()
-                .expect("tls13")
-                .quic
-                .expect("quic")
-                .packet_key(AeadKey::from([0x11u8; 32]), Iv::from([0x22u8; 12]));
-
-            let mut qa_buf = vec![0xA5u8; size + 16];
-            group.bench_with_input(
-                BenchmarkId::new(format!("quantaegis_{label}"), size),
-                &size,
-                |b, &sz| {
-                    let mut pn = 1u64;
-                    b.iter(|| {
-                        let tag = qa_pk
-                            .encrypt_in_place(pn, b"quic-hdr", &mut qa_buf[..sz])
-                            .expect("enc");
-                        qa_buf[sz..sz + 16].copy_from_slice(tag.as_ref());
-                        let pt = qa_pk
-                            .decrypt_in_place(pn, b"quic-hdr", &mut qa_buf[..sz + 16])
-                            .expect("dec");
-                        black_box(pt.len());
-                        pn = pn.wrapping_add(1);
-                    });
-                },
-            );
-
-            let mut aws_buf = vec![0xA5u8; size + 16];
-            group.bench_with_input(
-                BenchmarkId::new(format!("aws_lc_rs_{label}"), size),
-                &size,
-                |b, &sz| {
-                    let mut pn = 1u64;
-                    b.iter(|| {
-                        let tag = aws_pk
-                            .encrypt_in_place(pn, b"quic-hdr", &mut aws_buf[..sz])
-                            .expect("enc");
-                        aws_buf[sz..sz + 16].copy_from_slice(tag.as_ref());
-                        let pt = aws_pk
-                            .decrypt_in_place(pn, b"quic-hdr", &mut aws_buf[..sz + 16])
-                            .expect("dec");
-                        black_box(pt.len());
-                        pn = pn.wrapping_add(1);
-                    });
-                },
-            );
+            let aws_alg = aws_suite.tls13().expect("tls13").quic.expect("quic");
+            for (provider, alg) in [("quantaegis", qa_alg), ("aws_lc_rs", aws_alg)] {
+                // Keep key setup outside the timed loop and the packet counter across samples.
+                let pk = bench_packet_key(alg);
+                let mut pn = 1u64;
+                let mut buf = vec![0xA5u8; size + 16];
+                group.bench_with_input(
+                    BenchmarkId::new(format!("{provider}_{label}"), size),
+                    &size,
+                    |b, &sz| {
+                        b.iter(|| {
+                            let tag = pk
+                                .encrypt_in_place(pn, b"quic-hdr", &mut buf[..sz])
+                                .expect("enc");
+                            buf[sz..sz + 16].copy_from_slice(tag.as_ref());
+                            let pt = pk
+                                .decrypt_in_place(pn, b"quic-hdr", &mut buf[..sz + 16])
+                                .expect("dec");
+                            black_box(pt.len());
+                            pn += 1;
+                        });
+                    },
+                );
+            }
         }
     }
     group.finish();

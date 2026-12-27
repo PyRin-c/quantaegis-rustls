@@ -3,8 +3,12 @@
 
 #![allow(clippy::expect_used)]
 
+#[path = "../src/quic/tests/keys.rs"]
+mod keys;
+
 use std::sync::Arc;
 
+use keys::{assert_matches, expand_label, random_iv, random_key};
 use quantaegis_ml_dsa::MlDsa65;
 use quantaegis_rustls::aead::{
     TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
@@ -18,11 +22,10 @@ use quantaegis_rustls::{
     server_config_with_single_cert, verify_quic_connection_policy,
 };
 use rustls::crypto::cipher::{AeadKey, Iv};
-use rustls::crypto::tls13::{Hkdf, OkmBlock};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::quic::{
-    ClientConnection as QuicClientConnection, Connection as QuicConnection, KeyChange, Keys,
-    ServerConnection as QuicServerConnection, Space, Version,
+    ClientConnection as QuicClientConnection, Connection as QuicConnection, DirectionalKeys,
+    KeyChange, Keys, ServerConnection as QuicServerConnection, Space, Version,
 };
 use rustls::{
     CipherSuite, ClientConfig, Error as RustlsError, NamedGroup, PeerMisbehaved, RootCertStore,
@@ -34,17 +37,6 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Server
 // 1. Official RFC 9001 (QUIC v1), RFC 9369 (QUIC v2), Key Update & Multipath KATs
 // ---------------------------------------------------------------------------
 
-fn hkdf_expand_label(hkdf: &dyn Hkdf, secret: &[u8], label: &[u8], out: &mut [u8]) {
-    let okm = OkmBlock::new(secret);
-    let expander = hkdf.expander_for_okm(&okm);
-    let len_be = u16::try_from(out.len())
-        .expect("HKDF output len fits u16")
-        .to_be_bytes();
-    let full_label_len = u8::try_from(6 + label.len()).expect("label len fits u8");
-    let info: &[&[u8]] = &[&len_be, &[full_label_len], b"tls13 ", label, &[0]];
-    expander.expand_slice(info, out).expect("hkdf expand label");
-}
-
 fn quic_labels(version: Version) -> (&'static [u8], &'static [u8], &'static [u8]) {
     match version {
         Version::V1 => (b"quic key", b"quic iv", b"quic hp"),
@@ -53,29 +45,38 @@ fn quic_labels(version: Version) -> (&'static [u8], &'static [u8], &'static [u8]
     }
 }
 
-fn run_chacha_short_packet_kat(version: Version, expected: &[u8]) {
-    const PN: u64 = 654_360_564;
+fn chacha_vector_keys(version: Version) -> DirectionalKeys {
+    // Public traffic secret from RFC 9001 Appendix A.5 and RFC 9369 Appendix A.5.
     const SECRET: &[u8] = &[
         0x9a, 0xc3, 0x12, 0xa7, 0xf8, 0x77, 0x46, 0x8e, 0xbe, 0x69, 0x42, 0x27, 0x48, 0xad, 0x00,
         0xa1, 0x54, 0x43, 0xf1, 0x82, 0x03, 0xa0, 0x7d, 0x60, 0x60, 0xf6, 0x88, 0xf3, 0x0f, 0x21,
         0x63, 0x2b,
     ];
-    const PLAIN: &[u8] = &[0x42, 0x00, 0xbf, 0xf4, 0x01];
 
     let suite = TLS13_CHACHA20_POLY1305_SHA256
         .tls13()
         .expect("TLS 1.3 ChaCha20 suite");
     let (key_label, iv_label, hp_label) = quic_labels(version);
-    let mut key_bytes = [0u8; 32];
-    let mut iv_bytes = [0u8; 12];
-    let mut hp_bytes = [0u8; 32];
-    hkdf_expand_label(suite.hkdf_provider, SECRET, key_label, &mut key_bytes);
-    hkdf_expand_label(suite.hkdf_provider, SECRET, iv_label, &mut iv_bytes);
-    hkdf_expand_label(suite.hkdf_provider, SECRET, hp_label, &mut hp_bytes);
-
+    let key = expand_label(suite.hkdf_provider, SECRET, key_label);
+    let iv = expand_label(suite.hkdf_provider, SECRET, iv_label);
+    let hp = expand_label(suite.hkdf_provider, SECRET, hp_label);
     let quic_alg = suite.quic.expect("quic enabled");
-    let packet = quic_alg.packet_key(AeadKey::from(key_bytes), Iv::from(iv_bytes));
-    let hpk = quic_alg.header_protection_key(AeadKey::from(hp_bytes));
+    DirectionalKeys {
+        packet: quic_alg.packet_key(
+            AeadKey::from(*key.expose_secret()),
+            Iv::from(*iv.expose_secret()),
+        ),
+        header: quic_alg.header_protection_key(AeadKey::from(*hp.expose_secret())),
+    }
+}
+
+fn run_chacha_short_packet_kat(version: Version, expected: &[u8]) {
+    const PN: u64 = 654_360_564;
+    const PLAIN: &[u8] = &[0x42, 0x00, 0xbf, 0xf4, 0x01];
+    let DirectionalKeys {
+        packet,
+        header: hpk,
+    } = chacha_vector_keys(version);
 
     let mut buf = PLAIN.to_vec();
     let (header, payload) = buf.split_at_mut(4);
@@ -228,35 +229,24 @@ fn rfc9001_key_update_and_multipath_roundtrip() {
         0xdc, 0x67, 0x58, 0xca, 0x43, 0x25, 0x9b, 0x87, 0x85, 0x06, 0x82, 0x4e, 0xb1, 0xe4, 0x38,
         0xd8, 0x55,
     ];
-    let mut next_client = [0u8; 32];
-    let mut next_server = [0u8; 32];
-    hkdf_expand_label(
-        QUIC_INITIAL_SUITE.suite.hkdf_provider,
-        &client_secret,
-        b"quic ku",
-        &mut next_client,
-    );
-    hkdf_expand_label(
-        QUIC_INITIAL_SUITE.suite.hkdf_provider,
-        &server_secret,
-        b"quic ku",
-        &mut next_server,
-    );
-    assert_eq!(
-        next_client,
+    let hkdf = QUIC_INITIAL_SUITE.suite.hkdf_provider;
+    let next_client = expand_label(hkdf, &client_secret, b"quic ku");
+    let next_server = expand_label(hkdf, &server_secret, b"quic ku");
+    assert_matches(
+        &next_client,
         [
             0x42, 0xca, 0xc8, 0xc9, 0x1c, 0xd5, 0xeb, 0x40, 0x68, 0x2e, 0x43, 0x2e, 0xdf, 0x2d,
             0x2b, 0xe9, 0xf4, 0x1a, 0x52, 0xca, 0x6b, 0x22, 0xd8, 0xe6, 0xcd, 0xb1, 0xe8, 0xac,
             0xa9, 0x06, 0x1f, 0xce,
-        ]
+        ],
     );
-    assert_eq!(
-        next_server,
+    assert_matches(
+        &next_server,
         [
             0xeb, 0x7f, 0x5e, 0x2a, 0x12, 0x3f, 0x40, 0x7d, 0xb4, 0x99, 0xe3, 0x61, 0xca, 0xe5,
             0x90, 0xd4, 0xd9, 0x92, 0xe1, 0x4b, 0x7a, 0xce, 0x03, 0xc2, 0x44, 0xe0, 0x42, 0x21,
             0x15, 0xb6, 0xd3, 0x8a,
-        ]
+        ],
     );
 
     // Multipath QUIC path-id isolation check across AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305
@@ -265,10 +255,8 @@ fn rfc9001_key_update_and_multipath_roundtrip() {
         .keys(b"multipath-cid", Side::Client, Version::V1)
         .local
         .packet;
-    let aes256_mp =
-        QUIC_AES_256_GCM.packet_key(AeadKey::from([0x51u8; 32]), Iv::from([0x12u8; 12]));
-    let chacha_mp =
-        QUIC_CHACHA20_POLY1305.packet_key(AeadKey::from([0x62u8; 32]), Iv::from([0x34u8; 12]));
+    let aes256_mp = QUIC_AES_256_GCM.packet_key(random_key(), random_iv());
+    let chacha_mp = QUIC_CHACHA20_POLY1305.packet_key(random_key(), random_iv());
 
     for pk in [aes128_mp, aes256_mp, chacha_mp] {
         let mut buf = b"The quick brown fox jumps over the lazy dog".to_vec();
@@ -295,8 +283,8 @@ fn rfc9001_key_update_and_multipath_roundtrip() {
 
 #[test]
 fn chacha20_header_protection_handles_u32_max_counter_and_atomic_errors() {
-    let key = AeadKey::from([0x42u8; 32]);
-    let hpk = QUIC_CHACHA20_POLY1305.header_protection_key(key);
+    // A deterministic mask keeps the non-identity assertion reproducible.
+    let hpk = chacha_vector_keys(Version::V1).header;
 
     // Wire-controlled sample[0..4] == [0xFF; 4] => counter == u32::MAX (Carbon M4 guardrail).
     let max_counter_sample = [
@@ -320,8 +308,8 @@ fn chacha20_header_protection_handles_u32_max_counter_and_atomic_errors() {
         .header;
     for hp in [
         aes128_initial_hp,
-        QUIC_AES_256_GCM.header_protection_key(AeadKey::from([0x22u8; 32])),
-        QUIC_CHACHA20_POLY1305.header_protection_key(AeadKey::from([0x33u8; 32])),
+        QUIC_AES_256_GCM.header_protection_key(random_key()),
+        QUIC_CHACHA20_POLY1305.header_protection_key(random_key()),
     ] {
         for bad_sample_len in [0usize, 15, 17] {
             let mut f = 0x41u8;
@@ -399,13 +387,13 @@ fn quic_packet_decryption_rejects_short_and_tampered_packets() {
         .expect("tls13")
         .quic
         .expect("quic")
-        .packet_key(AeadKey::from([0x77u8; 32]), Iv::from([0x11u8; 12]));
+        .packet_key(random_key(), random_iv());
     let chacha_pk = TLS13_CHACHA20_POLY1305_SHA256
         .tls13()
         .expect("tls13")
         .quic
         .expect("quic")
-        .packet_key(AeadKey::from([0x88u8; 32]), Iv::from([0x22u8; 12]));
+        .packet_key(random_key(), random_iv());
 
     for pk in [aes256_pk, chacha_pk, aes128_pk] {
         assert_eq!(pk.tag_len(), 16);

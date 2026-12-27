@@ -986,6 +986,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "zeroize",
 ]
 
 [[package]]
