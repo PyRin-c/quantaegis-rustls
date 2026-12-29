@@ -5,16 +5,15 @@
 [![Docs.rs](https://docs.rs/quantaegis-rustls/badge.svg)](https://docs.rs/quantaegis-rustls)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-A **Pure-Rust**, `#![forbid(unsafe_code)]` cryptographic provider for [`rustls`](https://github.com/rustls/rustls) (`0.23.x`) centered on [QuantAegis](https://github.com/PyRin-c/quantaegis) Post-Quantum Cryptography (**ML-KEM** / **ML-DSA**), with full **TLS 1.3** and **QUIC** (RFC 9001 / RFC 9369 / Multipath) support and **zero native C cryptographic dependencies** (no OpenSSL, AWS-LC, or `ring`).
+A Pure-Rust [`rustls`](https://github.com/rustls/rustls) 0.23 cryptographic provider built on [QuantAegis](https://github.com/PyRin-c/quantaegis) ML-KEM and ML-DSA. It supplies TLS 1.3 and QUIC packet protection without a native C crypto backend in the standard dependency graph.
 
-> **Pre-`1.0.0` Status (`0.1.0-alpha.3`)**
-> An independent third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP validation is claimed. Review [SECURITY.md](SECURITY.md) and [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) before evaluating in sensitive environments.
+> **0.1.0-rc.1 · Release candidate for evaluation.** Independent cryptographic audit is pending. No FIPS 140-3 validation is claimed. Review [security limitations](SECURITY.md) and the [audit scope](docs/AUDIT_SCOPE.md) before deployment.
 
----
+[Choose a policy](#choosing-a-policy) · [Quick start](#quick-start) · [Benchmarks](docs/PERFORMANCE.md) · [API compatibility](CONTRIBUTING.md#api-compatibility) · [Release notes](CHANGELOG.md)
 
 ## Highlights
 
-- **100% Pure Safe Rust**: `#![forbid(unsafe_code)]` across the crate, with `unwrap_used`, `expect_used`, and `panic` denied by Clippy. Zero OpenSSL, AWS-LC, `ring`, `sha1`, or `hazmat` dependencies in standard builds.
+- **Dependency policy**. This crate forbids unsafe code. The standard graph excludes OpenSSL, AWS-LC, `ring`, SHA-1 and the `hazmat` features of QuantAegis and RSA. The transitive `ghash` dependency uses `polyval/hazmat`. Check your application's resolved graph if other dependencies also enable `rustls` features. The [release SBOM](docs/RELEASE_CHECKLIST.md#release-assets) covers the provider's locked dependencies.
 - **Post-Quantum & Hybrid Key Exchange (RFC 10024 / FIPS 203)**:
   - Hybrids: `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`
   - Pure PQ: `MLKEM1024`, `MLKEM768`
@@ -23,11 +22,8 @@ A **Pure-Rust**, `#![forbid(unsafe_code)]` cryptographic provider for [`rustls`]
   - `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` signing & WebPKI verification (RFC 9881 PKCS#8 v1/v2 `seed`, `expandedKey`, and `both`)
   - `Ed25519`, `ECDSA P-256`, `ECDSA P-384` signing & verification
   - **Verification-only Public WebPKI RSA by default** (`RSA-PSS` SHA-256/384/512 for TLS 1.3 `CertificateVerify`, `RSA-PKCS#1 v1.5` for X.509 chains, `2048..=8192`-bit keys; opt-in `2048..=4096`-bit Pure-Rust RSA signing and safe ECDHE+AEAD TLS 1.2 fallback with RFC 7627 EMS are available via Cargo features `rsa-signing` and `tls12` + explicit `TlsPolicy` opt-in, and remain forbidden under `PqcStrict`)
-- **Explicit Fail-Closed Security Policies**:
-  - `TlsPolicy::compatible()`, `TlsPolicy::hybrid_required()`, `TlsPolicy::pqc_strict()`, and `.for_quic()` opt-in
-  - Disallowed algorithms are omitted from the `CryptoProvider` itself—no silent downgrades
-- **QUIC Ready (RFC 9001 v1, RFC 9369 v2, Multipath QUIC)**:
-  - Packet AEAD, atomic AES-ECB / `ChaCha20` (supporting wire `counter == u32::MAX`) header protection, `QUIC_INITIAL_SUITE`, and server-side in-handshake 256-bit suite enforcement
+- **Policy controls**. Config builders apply algorithm selection, authentication and session controls. Strict [QUIC clients](#quic-server-and-client) also need to check the negotiated suite.
+- **QUIC**. Packet AEAD, header protection, QUIC v1/v2 and multipath packet nonces. Bring your own transport.
 - **Verified Interoperability**:
   - Tested bidirectionally against reference `rustls` (`aws_lc_rs`), OpenSSL 3.5+/4.x, Go 1.25+ (`crypto/tls`), and real UDP `quinn` sockets
 
@@ -39,9 +35,11 @@ Minimum Supported Rust Version (MSRV): **Rust 1.88** (Edition 2024).
 
 ```toml
 [dependencies]
-quantaegis-rustls = "0.1.0-alpha.3"
+quantaegis-rustls = "=0.1.0-rc.1"
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 ```
+
+The exact pin keeps evaluation on this RC. Use `rustls` with its default features disabled as shown above.
 
 ### Optional Cargo Features
 
@@ -53,11 +51,22 @@ Default builds (`default = []`) are **TLS 1.3 & QUIC only** with **verification-
 | `tls12` | Off | `policy.with_tls12_compatible(true)` | Safe `ECDHE` + `AEAD` TLS 1.2 fallback (`AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM`) with mandatory RFC 7627 EMS under `TlsProfile::Compatible` TCP-TLS only (no CBC, SHA-1, RC4, 3DES, static RSA KX, or QUIC) |
 
 ```toml
-# Optional migration features (only if serving legacy RSA certificates or TLS 1.2 clients):
-quantaegis-rustls = { version = "0.1.0-alpha.3", features = ["rsa-signing", "tls12"] }
+# Replace the quantaegis-rustls line above, keeping the rustls dependency.
+quantaegis-rustls = { version = "=0.1.0-rc.1", features = ["rsa-signing", "tls12"] }
 ```
 
 ---
+
+## Choosing a policy
+
+| Use case | Starting point | What to check |
+| --- | --- | --- |
+| Public HTTPS endpoints with varied TLS 1.3 support | `TlsPolicy::compatible()` (default) | Classical-only key exchange and certificates are allowed. Use this when hybrid negotiation is optional. |
+| Services requiring hybrid key exchange with an existing PKI | `TlsPolicy::hybrid_required()` | Both peers must support a common hybrid group. Classical signatures are still allowed. |
+| Controlled fleets with post-quantum PKI | `TlsPolicy::pqc_strict()` | Provision ML-DSA-65/87 credentials and trust roots. Both pure ML-KEM and the listed hybrid groups are permitted. |
+| Legacy TCP clients | `compatible()` plus the required migration options | Enable TLS 1.2 and RSA signing independently. Neither is required for RSA certificate verification in TLS 1.3. |
+
+Use the configuration helpers below. If you assemble a raw provider, follow the additional steps documented on [`provider_with_policy`](https://docs.rs/quantaegis-rustls/0.1.0-rc.1/quantaegis_rustls/provider/fn.provider_with_policy.html). Inspect `capabilities(&policy)?` for the permitted algorithms. A connection's negotiated algorithms depend on both peers.
 
 ## Quick Start
 
@@ -76,30 +85,35 @@ fn build_client(roots: RootCertStore) -> Result<Arc<rustls::ClientConfig>, quant
 }
 ```
 
-### Full Post-Quantum TLS 1.3 (`PqcStrict`: ML-KEM + ML-DSA-65/87 Only)
+### TLS 1.3 server with post-quantum authentication (`PqcStrict`)
 
 ```rust
 use std::sync::Arc;
 use quantaegis_rustls::{TlsPolicy, server_config_with_single_cert};
-use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 fn build_pqc_server(
     cert_chain: Vec<CertificateDer<'static>>,
     key_der: PrivateKeyDer<'static>,
 ) -> Result<Arc<rustls::ServerConfig>, quantaegis_rustls::Error> {
-    // Rejects all classical key exchanges, classical certificates, AES-128-GCM, 0-RTT, and ML-DSA-44.
+    // Rejects classical-only key exchanges, classical certificates, AES-128-GCM, 0-RTT, and ML-DSA-44.
     let config = server_config_with_single_cert(&TlsPolicy::pqc_strict(), cert_chain, key_der)?;
     Ok(Arc::new(config))
 }
 ```
 
-### QUIC Server & Client (`TlsPolicy::for_quic()`)
+### QUIC server and client
+
+Call `.for_quic()` after setting the cipher policy. QUIC Initial packets use AES-128-GCM. With the standard `HybridRequired` and `PqcStrict` profiles the server requires a 256-bit offer. **On the client, verify the negotiated suite after the handshake and before using 1-RTT application data.** Close the connection on failure. `Compatible` permits AES-128-GCM for 1-RTT too.
 
 ```rust
 use std::sync::Arc;
-use quantaegis_rustls::{TlsPolicy, quic_client_config_with_roots, quic_server_config_with_single_cert};
+use quantaegis_rustls::{
+    TlsPolicy, quic_client_config_with_roots, quic_server_config_with_single_cert,
+    verify_quic_connection_policy,
+};
 use rustls::RootCertStore;
-use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 fn build_quic_configs(
     roots: RootCertStore,
@@ -116,7 +130,18 @@ fn build_quic_configs(
 
     Ok((Arc::new(client), Arc::new(server)))
 }
+
+// Call from the handshake-completion handler for the policy used above.
+fn check_before_application_data(
+    conn: &rustls::quic::Connection,
+) -> Result<(), quantaegis_rustls::Error> {
+    verify_quic_connection_policy(&TlsPolicy::pqc_strict().for_quic(), conn)
+}
 ```
+
+See the [end-to-end example](examples/pqc_tls_demo.rs) for the handshake loop. With mutual TLS, wait for the server to finish client authentication even if 1-RTT keys are already available.
+
+**`quinn 0.11` limitation.** Its standard client wrapper does not expose the negotiated suite. For strict 256-bit enforcement use a transport that exposes the rustls connection or the negotiated suite and run the check there. See [SECURITY.md](SECURITY.md) for the native Retry backend caveat.
 
 ### Multi-Host SNI & Live Certificate Rotation (`ResolvesServerCert`)
 
@@ -125,7 +150,7 @@ use std::sync::Arc;
 use quantaegis_rustls::{TlsPolicy, provider_with_policy, server_config_with_cert_resolver};
 use rustls::server::ResolvesServerCert;
 use rustls::sign::CertifiedKey;
-use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 fn load_certified_key(
     policy: &TlsPolicy,
@@ -152,8 +177,9 @@ fn build_sni_server(
 
 ### Opt-In Migration Policy (`rsa-signing` + `tls12`)
 
+Use the optional dependency declaration above for this example. Both features must be enabled on `quantaegis-rustls`.
+
 ```rust
-#[cfg(all(feature = "rsa-signing", feature = "tls12"))]
 fn migration_policy() -> quantaegis_rustls::TlsPolicy {
     // Prefer TLS 1.3 + X25519MLKEM768 while permitting RSA server certs and safe ECDHE+AEAD
     // TLS 1.2 (with mandatory RFC 7627 EMS) for legacy clients.
@@ -161,9 +187,13 @@ fn migration_policy() -> quantaegis_rustls::TlsPolicy {
         .with_rsa_signing(true)
         .with_tls12_compatible(true)
 }
+
+fn main() -> Result<(), quantaegis_rustls::Error> {
+    migration_policy().validate()
+}
 ```
 
-Run the self-contained loopback TCP TLS 1.3 & QUIC v1 demo:
+From the repository root, run the loopback TCP TLS 1.3 and in-memory QUIC v1 demo.
 
 ```sh
 cargo run --example pqc_tls_demo
@@ -180,7 +210,7 @@ Inspect the exact effective algorithms of any policy at runtime with `quantaegis
 | `TlsPolicy::compatible()` | `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`, `X25519`, `SECP256R1`, `SECP384R1` | `AES-256-GCM`, `ChaCha20-Poly1305`, `AES-128-GCM` | ML-DSA-65/87/44, Ed25519, ECDSA P-256/384, WebPKI RSA verify | Resumption allowed (0-RTT disabled) |
 | `TlsPolicy::hybrid_required()` | `X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024` | `AES-256-GCM`, `ChaCha20-Poly1305` | Same as `Compatible` (configurable via `.with_certificates(...)`) | Disabled |
 | `TlsPolicy::pqc_strict()` | `X25519MLKEM768`, `SECP384R1MLKEM1024`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768` | `AES-256-GCM`, `ChaCha20-Poly1305` | **Category 3+ PQ only** (`ML-DSA-65`, `ML-DSA-87`) | Disabled |
-| `*.for_quic()` | Same as base profile | Adds RFC 9001 §5.2 Initial `AES-128-GCM` at lowest priority; servers reject AES-128-only `ClientHello`s in-handshake | Same as base profile | Same as base profile |
+| `*.for_quic()` | Same as base profile | Initial packets use AES-128-GCM. For 1-RTT, `Compatible` allows AES-128. The strict presets require a 256-bit offer at the server and a post-handshake client check. | Same as base profile | Same as base profile |
 
 ---
 
@@ -206,6 +236,8 @@ The root crate has zero native C crypto dependencies. Differential external inte
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-targets --all-features --locked
+cargo test --doc --all-features --locked
+python3 scripts/check_readme.py
 cargo doc --all-features --locked --no-deps
 cargo run --example pqc_tls_demo --locked
 

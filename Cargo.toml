@@ -1,6 +1,6 @@
 [package]
 name = "quantaegis-rustls"
-version = "0.1.0-alpha.3"
+version = "0.1.0-rc.1"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -16,9 +16,13 @@ exclude = [
     "docs_inside/",
     "fuzz/",
     "interop/",
+    "scripts/",
 ]
 categories = ["cryptography", "network-programming"]
 keywords = ["post-quantum", "rustls", "tls13", "ml-kem", "ml-dsa"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []

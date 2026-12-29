@@ -1,7 +1,8 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Pre-`1.0.0` (`0.1.0-alpha.3`, pre-audit) — external cryptographic audit not yet
+//! > **Maturity: Pre-`1.0.0` (`0.1.0-rc.1`, pre-audit) — external cryptographic audit not yet
 //! > completed.**
+//! > This release candidate is for evaluation. No FIPS 140-3 validation is claimed.
 //! > Implements standalone TLS 1.3 & QUIC (RFC 9001 / RFC 9369 / Multipath) with RFC 10024 hybrids
 //! > (`X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`), pure `MLKEM768` / `MLKEM1024`,
 //! > classical `X25519` / `SECP256R1` / `SECP384R1`, FIPS 204 ML-DSA-44/65/87 authentication
@@ -12,10 +13,24 @@
 //!
 //! # Security & Engineering Invariants
 //! - `#![forbid(unsafe_code)]` across the entire crate.
-//! - Pure-Rust standalone provider built on `QuantAegis` Layer 1 PQC primitives and audited
+//! - Pure-Rust standalone provider built on `QuantAegis` Layer 1 PQC primitives and
 //!   Pure-Rust dependencies without requiring OpenSSL, AWS-LC, or `ring`.
 //! - `quantaegis-*/hazmat`, `rsa/hazmat`, and `sha1` features are never enabled in standard builds.
-//! - Explicit TLS 1.3 / QUIC policy profiles with fail-closed validation and no implicit downgrades.
+//! - The default [`TlsPolicy::compatible`] permits classical key exchange and authentication.
+//!   Require hybrid key exchange explicitly when the peer supports it.
+//!
+//! ```
+//! use quantaegis_rustls::{TlsPolicy, capabilities};
+//!
+//! let hybrid = capabilities(&TlsPolicy::hybrid_required())?;
+//! assert!(hybrid.classical_authentication);
+//! let strict = capabilities(&TlsPolicy::pqc_strict())?;
+//! assert!(!strict.classical_authentication);
+//! # Ok::<(), quantaegis_rustls::Error>(())
+//! ```
+//!
+//! For strict QUIC clients, call [`verify_quic_connection_policy`] after the handshake and
+//! before exchanging application data. See [`quic_client_config_with_roots`] for wrapper limits.
 
 #![forbid(unsafe_code)]
 

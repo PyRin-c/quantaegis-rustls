@@ -2,9 +2,33 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-alpha.3`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-rc.1`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
+
+## [0.1.0-rc.1] - Release candidate
+
+This is the first candidate for `0.1.0`. It preserves the provider implementation, public API,
+default features and Rust 1.88 minimum from `0.1.0-alpha.3`. Independent cryptographic audit
+is pending. No FIPS 140-3 validation is claimed.
+
+### Upgrading from alpha
+
+- Pin `quantaegis-rustls = "=0.1.0-rc.1"` and keep `rustls` on `0.23.49` or a compatible version with default features disabled and `std` enabled. Refresh the application's lockfile.
+- From `alpha.3`, no API migration is required. Consumers of earlier alphas can now use custom certificate resolvers and the optional `rsa-signing` and `tls12` features. Both options require explicit policy activation.
+- The default `Compatible` policy allows classical key exchange and certificates. Choose `HybridRequired` for hybrid key exchange or `PqcStrict` for ML-DSA-65/87 authentication with post-quantum or hybrid key exchange.
+
+### Changes since alpha.3
+
+- Corrected the installation examples, documented policy selection, and added downstream README tests and full-feature documentation on docs.rs.
+- Added API compatibility checks, replayable QUIC test inputs, fresh packet keys in tests and benchmarks, and CodeQL for Rust, Actions and the Go peer.
+- Published [benchmark methodology and measurements](https://github.com/PyRin-c/quantaegis-rustls/blob/v0.1.0-rc.1/docs/PERFORMANCE.md) and added a CycloneDX 1.6 inventory to the GitHub Release workflow.
+
+### Known limitations
+
+- Strict QUIC clients must call `verify_quic_connection_policy` after handshake completion and before application data. The stock `quinn 0.11` client wrapper does not expose the negotiated suite.
+- A PKCS#8 v1 ML-DSA expanded key without an embedded public key can defer certificate/key mismatch detection to the handshake. Prefer a seed, both representations or a v2 key with a public key.
+- Review the [security policy](https://github.com/PyRin-c/quantaegis-rustls/blob/v0.1.0-rc.1/SECURITY.md) before evaluation. Report security concerns privately.
 
 ## [0.1.0-alpha.3] - 2026-12-28
 

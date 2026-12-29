@@ -16,7 +16,7 @@
 
 <!-- Mark N/A for pure docs/chore PRs; verify every applicable item for code changes. -->
 
-- [ ] **Pure-Rust supply-chain invariant preserved**: No native C crypto crates (`openssl*`, `ring`, `aws-lc*`), no `hazmat`, no `sha1`, and no `num-bigint-dig` added to the main dependency graph
+- [ ] **Pure-Rust supply-chain invariant preserved**: No native C crypto crates (`openssl*`, `ring`, `aws-lc*`), no `quantaegis-*/hazmat` or `rsa/hazmat`, no `sha1`, and no `num-bigint-dig` added to the main dependency graph
 - [ ] **Memory & panic safety**: `#![forbid(unsafe_code)]` preserved; untrusted wire/certificate/key inputs cannot trigger `unwrap`, `expect`, or `panic`
 - [ ] **Zeroization & redaction**: Secret material is zeroized on drop and never exposed in `Debug` or error strings
 - [ ] **Standards fidelity**: References exact RFC / FIPS / Internet-Draft identifiers and wire encodings
