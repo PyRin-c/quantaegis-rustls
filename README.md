@@ -1,13 +1,14 @@
 # quantaegis-rustls
 
 [![CI](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/ci.yml/badge.svg)](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/PyRin-c/quantaegis-rustls/badge)](https://scorecard.dev/viewer/?uri=github.com/PyRin-c/quantaegis-rustls)
 [![Crates.io](https://img.shields.io/crates/v/quantaegis-rustls.svg)](https://crates.io/crates/quantaegis-rustls)
 [![Docs.rs](https://docs.rs/quantaegis-rustls/badge.svg)](https://docs.rs/quantaegis-rustls)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 A Pure-Rust [`rustls`](https://github.com/rustls/rustls) 0.23 cryptographic provider built on [QuantAegis](https://github.com/PyRin-c/quantaegis) ML-KEM and ML-DSA. It supplies TLS 1.3 and QUIC packet protection without a native C crypto backend in the standard dependency graph.
 
-> **0.1.0-rc.1 · Release candidate for evaluation.** Independent cryptographic audit is pending. No FIPS 140-3 validation is claimed. Review [security limitations](SECURITY.md) and the [audit scope](docs/AUDIT_SCOPE.md) before deployment.
+> **0.1.0 · Pre-audit release.** An independent cryptographic audit has not been completed. No FIPS 140-3 validation is claimed. Review [security limitations](SECURITY.md) and the [audit scope](docs/AUDIT_SCOPE.md) before deployment.
 
 [Choose a policy](#choosing-a-policy) · [Quick start](#quick-start) · [Benchmarks](docs/PERFORMANCE.md) · [API compatibility](CONTRIBUTING.md#api-compatibility) · [Release notes](CHANGELOG.md)
 
@@ -35,11 +36,11 @@ Minimum Supported Rust Version (MSRV): **Rust 1.88** (Edition 2024).
 
 ```toml
 [dependencies]
-quantaegis-rustls = "=0.1.0-rc.1"
+quantaegis-rustls = "0.1.0"
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 ```
 
-The exact pin keeps evaluation on this RC. Use `rustls` with its default features disabled as shown above.
+The `0.1.0` requirement accepts compatible `0.1.x` updates. Use `rustls` with its default features disabled as shown above.
 
 ### Optional Cargo Features
 
@@ -52,7 +53,7 @@ Default builds (`default = []`) are **TLS 1.3 & QUIC only** with **verification-
 
 ```toml
 # Replace the quantaegis-rustls line above, keeping the rustls dependency.
-quantaegis-rustls = { version = "=0.1.0-rc.1", features = ["rsa-signing", "tls12"] }
+quantaegis-rustls = { version = "0.1.0", features = ["rsa-signing", "tls12"] }
 ```
 
 ---
@@ -66,7 +67,7 @@ quantaegis-rustls = { version = "=0.1.0-rc.1", features = ["rsa-signing", "tls12
 | Controlled fleets with post-quantum PKI | `TlsPolicy::pqc_strict()` | Provision ML-DSA-65/87 credentials and trust roots. Both pure ML-KEM and the listed hybrid groups are permitted. |
 | Legacy TCP clients | `compatible()` plus the required migration options | Enable TLS 1.2 and RSA signing independently. Neither is required for RSA certificate verification in TLS 1.3. |
 
-Use the configuration helpers below. If you assemble a raw provider, follow the additional steps documented on [`provider_with_policy`](https://docs.rs/quantaegis-rustls/0.1.0-rc.1/quantaegis_rustls/provider/fn.provider_with_policy.html). Inspect `capabilities(&policy)?` for the permitted algorithms. A connection's negotiated algorithms depend on both peers.
+Use the configuration helpers below. If you assemble a raw provider, follow the additional steps documented on [`provider_with_policy`](https://docs.rs/quantaegis-rustls/0.1.0/quantaegis_rustls/provider/fn.provider_with_policy.html). Inspect `capabilities(&policy)?` for the permitted algorithms. A connection's negotiated algorithms depend on both peers.
 
 ## Quick Start
 
@@ -251,8 +252,15 @@ cargo bench --manifest-path benches/Cargo.toml --bench tls_and_quic --locked -- 
 cargo +nightly fuzz run --fuzz-dir fuzz kx_shares
 ```
 
+The socket tests run locally. They cover HTTP/1.1 over mutually authenticated TLS with Go,
+including connection reuse and a 65,537-byte body, and multiple QUIC streams over IPv4 and
+IPv6 loopback. They require both loopback address families. CI runs these tests on Linux
+and Windows, compares [six benchmarks](docs/PERFORMANCE.md) against the RC, and replays
+saved inputs in the [daily security workflow](.github/workflows/security.yml).
+
 ## Documentation & Security
 
+- [Verify release artifacts](SECURITY.md#verifying-release-artifacts) with the GitHub CLI
 - [SECURITY.md](SECURITY.md) — Maturity status, security invariants, and private vulnerability reporting
 - [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) — External audit scope, RFC traceability matrix, and zeroization inventory
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contributor guidelines and supply-chain verification rules

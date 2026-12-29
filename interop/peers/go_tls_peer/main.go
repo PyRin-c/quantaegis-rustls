@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"flag"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
+	"time"
 )
 
 func parseCurves(mode string) ([]tls.CurveID, error) {
@@ -38,7 +42,39 @@ func curveName(id tls.CurveID) string {
 	}
 }
 
-func runServer(addr, certFile, keyFile, curveMode string) error {
+// Exercise two HTTP/1.1 requests on the same mutually authenticated TLS connection.
+func echoHTTPS(conn *tls.Conn) error {
+	state := conn.ConnectionState()
+	if state.NegotiatedProtocol != "http/1.1" || state.ServerName != "localhost" || len(state.VerifiedChains) == 0 {
+		return fmt.Errorf("expected HTTP/1.1, localhost SNI and a verified client chain")
+	}
+	reader := bufio.NewReader(conn)
+	for i := 0; i < 2; i++ {
+		req, err := http.ReadRequest(reader)
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(io.LimitReader(req.Body, 128*1024))
+		req.Body.Close()
+		if err != nil {
+			return err
+		}
+		if req.Method != http.MethodPost || req.URL.Path != "/echo" || req.ContentLength != int64(len(data)) {
+			return fmt.Errorf("unexpected HTTP request")
+		}
+		res := http.Response{
+			StatusCode: http.StatusOK, ProtoMajor: 1, ProtoMinor: 1,
+			Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(len(data)),
+			Close: i == 1,
+		}
+		if err := res.Write(conn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runServer(addr, certFile, keyFile, curveMode, clientCA string) error {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
 		return fmt.Errorf("load keypair: %w", err)
@@ -53,11 +89,26 @@ func runServer(addr, certFile, keyFile, curveMode string) error {
 		Certificates:     []tls.Certificate{cert},
 		CurvePreferences: curves,
 	}
-	ln, err := tls.Listen("tcp", addr, cfg)
+	if clientCA != "" {
+		pem, err := os.ReadFile(clientCA)
+		if err != nil {
+			return err
+		}
+		cfg.ClientCAs = x509.NewCertPool()
+		if !cfg.ClientCAs.AppendCertsFromPEM(pem) {
+			return fmt.Errorf("invalid client CA")
+		}
+		cfg.ClientAuth = tls.RequireAndVerifyClientCert
+		cfg.NextProtos = []string{"http/1.1"}
+	}
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	defer ln.Close()
+	if err := ln.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
+	}
 
 	// Print bound address on stdout for the Rust test harness.
 	fmt.Printf("READY %s\n", ln.Addr().String())
@@ -68,13 +119,20 @@ func runServer(addr, certFile, keyFile, curveMode string) error {
 	}
 	defer conn.Close()
 
-	tlsConn := conn.(*tls.Conn)
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
+	}
+	tlsConn := tls.Server(conn, cfg)
+	defer tlsConn.Close()
 	if err := tlsConn.Handshake(); err != nil {
 		return fmt.Errorf("handshake: %w", err)
 	}
 	st := tlsConn.ConnectionState()
 	fmt.Printf("HANDSHAKE version=0x%04x curve=%s cipher=%s\n",
 		st.Version, curveName(st.CurveID), tls.CipherSuiteName(st.CipherSuite))
+	if clientCA != "" {
+		return echoHTTPS(tlsConn)
+	}
 
 	buf := make([]byte, 65536)
 	n, err := tlsConn.Read(buf)
@@ -140,6 +198,7 @@ func main() {
 	cert := flag.String("cert", "", "certificate PEM file (server)")
 	key := flag.String("key", "", "private key PEM file (server)")
 	ca := flag.String("ca", "", "root CA PEM file (client)")
+	clientCA := flag.String("https-client-ca", "", "require mTLS and echo two HTTPS requests with this client CA")
 	serverName := flag.String("server-name", "localhost", "SNI / hostname (client)")
 	curves := flag.String("curves", "hybrid", "hybrid, x25519, or default")
 	msg := flag.String("msg", "hello-from-go", "message payload (client)")
@@ -148,7 +207,7 @@ func main() {
 	var err error
 	switch *mode {
 	case "server":
-		err = runServer(*addr, *cert, *key, *curves)
+		err = runServer(*addr, *cert, *key, *curves, *clientCA)
 	case "client":
 		err = runClient(*addr, *ca, *serverName, *curves, *msg)
 	default:

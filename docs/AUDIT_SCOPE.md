@@ -5,7 +5,7 @@
 
 ## 1. Crate & Architecture Summary
 
-- **Crate**: `quantaegis-rustls` (`v0.1.0-rc.1`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-audit release candidate)
+- **Crate**: `quantaegis-rustls` (`v0.1.0`, Edition `2024`, MSRV `1.88`, Apache-2.0, pre-audit release)
 - **Architecture**: Standalone Pure-Rust `rustls 0.23.49` `CryptoProvider` built on QuantAegis Layer 1 PQC primitives and Pure-Rust dependencies; zero resolved native C crypto or compression crates (`openssl*`, `aws-lc-*`, `ring`, `boring*`, `zstd-sys`, `libz-sys`, `sha1`, `num-bigint-dig`) across all targets (`cargo tree --locked --all-features --target all -e features`; note that `Cargo.lock` retains an inactive optional metadata entry for `ring` under `rustls-webpki` when `default-features = false`); `#![forbid(unsafe_code)]`; `clippy::{unwrap_used, expect_used, panic} = "deny"`.
 - **Dependency inventory**. The [release SBOM](RELEASE_CHECKLIST.md#release-assets) describes active normal and build dependencies. CI prohibits `quantaegis-*/hazmat` and `rsa/hazmat`. The locked `ghash` dependency enables `polyval/hazmat`.
 - **Feature Matrix**:
@@ -13,8 +13,8 @@
   - `rsa-signing` (opt-in + `TlsPolicy::with_rsa_signing(true)`): Pure-Rust `2048..=4096`-bit RSA signing under `CertificatePolicy::AllowClassical` only.
   - `tls12` (opt-in + `TlsPolicy::with_tls12_compatible(true)`): Safe `ECDHE` + `AEAD` TLS 1.2 fallback with mandatory RFC 7627 EMS under `TlsProfile::Compatible` TCP-TLS only.
 - **Isolated Excluded Workspaces** (never linked into standard builds):
-  - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.25+, and `quinn`.
-  - `benches/` — Apples-to-apples Criterion benchmarks against `rustls (aws_lc_rs)`.
+  - `interop/` — Bidirectional interop tests against `rustls (aws_lc_rs)`, OpenSSL 3.5+/4.x, Go 1.25+, and `quinn`. Socket tests include HTTPS connection reuse with client certificates and multiple QUIC streams on IPv4 and IPv6 loopback.
+  - `benches/` — Criterion benchmarks against `rustls (aws_lc_rs)` and [regression checks](PERFORMANCE.md) against the published RC.
   - `fuzz/` — `cargo-fuzz` / `libfuzzer-sys` harnesses.
 
 ## 2. Standards-to-Code Traceability Matrix

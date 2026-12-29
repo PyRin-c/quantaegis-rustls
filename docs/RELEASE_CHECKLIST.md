@@ -1,54 +1,51 @@
 # Release checklist
 
-## 1. Local checks for 0.1.0-rc.1
+## 1. Local checks for 0.1.0
 
-Use [CONTRIBUTING.md](../CONTRIBUTING.md) for the root verification commands and
-[API compatibility policy](../CONTRIBUTING.md#api-compatibility). The RC is a
-pre-audit evaluation release. Stage 4 has separate criteria below.
+The first non-prerelease stays at Stage 3. Independent audit is deferred. See
+[CONTRIBUTING.md](../CONTRIBUTING.md) for commands and the
+[API compatibility policy](../CONTRIBUTING.md#api-compatibility).
 
-- [x] Match the manifest, all four lockfiles, README pins, crate docs, CHANGELOG, SECURITY and audit scope to the candidate. Keep the unpublished harness packages independently versioned.
-- [x] Check formatting, Clippy, default and all-feature tests, doctests, rustdoc and the loopback demo. Test `rsa-signing` and `tls12` separately.
-- [x] Run the downstream README examples with Rust 1.88.0 and Python 3.11+ using `python3 scripts/check_readme.py`.
-- [x] Compare default, individual and combined features with `0.1.0-alpha.3`. Check behavior manually if defaults or negotiation order change.
-- [x] Check the all-target feature tree for forbidden crates, `quantaegis-*/hazmat`, `rsa/hazmat` and SHA-1. The separate `polyval/hazmat` feature is documented in [SECURITY.md](../SECURITY.md).
-- [x] Review the [performance results](PERFORMANCE.md) and the [audit scope](AUDIT_SCOPE.md). Preserve the external audit and FIPS disclaimers.
-- [x] Inspect the local package and dry-run publication. Verify that the comparison, fuzz and release tools are excluded.
-- [ ] Rerun `cargo package --list --locked` and `cargo publish --dry-run --locked` on the clean release commit.
+- [x] Align the manifest, four lockfiles, README, crate docs, CHANGELOG, SECURITY and audit scope. Unpublished harness packages keep their own versions.
+- [x] Run formatting, Clippy, feature matrix tests, doctests, rustdoc, the loopback demo and the Rust 1.88.0 checks. Test the README from a downstream crate.
+- [x] Check source compatibility with `0.1.0-rc.1` for default features, `rsa-signing`, `tls12` and all features. Review defaults and negotiation order separately.
+- [x] Inspect all targets for prohibited crates, `quantaegis-*/hazmat`, `rsa/hazmat` and SHA-1. The separate `polyval/hazmat` feature is documented in [SECURITY.md](../SECURITY.md).
+- [x] Replay a saved input on all four existing targets under Linux. Timed runs are checked separately below.
+- [x] Compare six [performance measurements](PERFORMANCE.md) with the RC in both orders. Review any one-off differences.
+- [x] Run the Go HTTPS and IPv4/IPv6 QUIC loopback suites on Windows and Linux. Also run the OpenSSL 3.5+ tests where available.
+- [x] Validate the CycloneDX inventory, check the active dependency graph and review the [audit scope](AUDIT_SCOPE.md).
+- [x] Inspect all 48 package entries and dry-run publication with `--allow-dirty`. Isolated workspaces and release tools are excluded. Test the extracted package with all features.
 
 ### Release assets
 
-Run `python3 scripts/release_assets.py` from the repository root. Review both files
-under `target/release-assets/` or download the `release-assets` artifact from CI.
+Run `python3 scripts/release_assets.py` from the repository root. Review `notes.md`
+and `quantaegis-rustls-0.1.0.cdx.json` in `target/release-assets/` or the CI
+`release-assets` artifact. Notes come from the first versioned entry in
+[CHANGELOG.md](../CHANGELOG.md). The CycloneDX 1.6 inventory lists active normal and
+build dependencies for all features and targets with registry checksums from `Cargo.lock`.
+It excludes dev dependencies, inactive optional packages and isolated workspaces.
+Applications resolve their own dependencies.
 
-- `notes.md` contains the first versioned entry of [CHANGELOG.md](../CHANGELOG.md). Check upgrade instructions and known limitations.
-- `quantaegis-rustls-0.1.0-rc.1.cdx.json` is a CycloneDX 1.6 inventory. It covers the normal and build dependencies resolved for all features and targets, including registry package checksums from `Cargo.lock`. Dev dependencies, inactive optional packages and isolated workspaces are excluded. Downstream applications resolve their own dependency graph.
+## 2. GitHub checks and publication
 
-## 2. GitHub Checks Before Release
-
-- [ ] Open a release PR against `main` and follow the [review process](../CONTRIBUTING.md#pull-requests-and-review). Verify that the branch is up to date and all required [CI checks](../.github/workflows/ci.yml) pass.
-- [ ] Confirm that [CodeQL](../.github/workflows/codeql.yml) reports results for Rust, GitHub Actions and the Go interop peer. Review new [code scanning alerts](https://github.com/PyRin-c/quantaegis-rustls/security/code-scanning).
-- [ ] Run the [scheduled security workflow](../.github/workflows/security.yml) manually and check the libFuzzer and cargo-deny results.
-- [ ] Verify that the [private vulnerability reporting link](../SECURITY.md#reporting-a-vulnerability) works.
-- [ ] Run the [release workflow](../.github/workflows/release.yml) via manual dispatch. It checks packaging without publishing. Only a matching tag push publishes to crates.io and creates the GitHub Release with notes and SBOM.
-- [ ] After release approval, tag the verified commit as `v0.1.0-rc.1`. Confirm the GitHub prerelease, attached SBOM, crates.io version and docs.rs feature coverage. Update the compatibility baseline for the next release.
-
-### Promotion to 0.1.0
-
-Review RC feedback and outstanding issues, rerun the release checks against the final
-commit and compare the public API with the published RC. Update the version and notes
-for `0.1.0` while retaining the pre-audit status. Publish the final tag only after review.
+- [ ] Review RC feedback and open issues. Open a release PR against `main` and follow the [review process](../CONTRIBUTING.md#pull-requests-and-review). Check all [CI jobs](../.github/workflows/ci.yml), including Windows socket tests and both benchmark rounds.
+- [ ] Confirm [CodeQL](../.github/workflows/codeql.yml) results for Rust, GitHub Actions and the Go peer. Check the [private reporting link](../SECURITY.md#reporting-a-vulnerability).
+- [ ] Dispatch the [security workflow](../.github/workflows/security.yml) on the release commit. Verify cargo-deny and all four 300-second runs. Check the next run restores each target's saved inputs.
+- [ ] Run `cargo package --list --locked` and `cargo publish --dry-run --locked` on the clean release commit. Dispatch the [release workflow](../.github/workflows/release.yml) to review the package, notes and inventory without publishing or signing.
+- [ ] After approval, push `v0.1.0` at the verified commit. Confirm crates.io publication, checksum comparison, signing and GitHub Release creation. If signing fails after publication, investigate and rerun the tag workflow on the same commit. It skips publishing an existing version and checks its digest before signing.
+- [ ] Verify the GitHub Release is a full release. Follow the [verification instructions](../SECURITY.md#verifying-release-artifacts) for the crate and inventory with the attached `.sigstore.json` bundle. Check docs.rs features and update the API baseline for subsequent changes.
 
 ### OpenSSF Scorecard follow-up
 
-- Apply the [`main` ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30504463) to administrators, require branches to be up to date and dismiss stale approvals. Before requiring code owner and last-push approval, ensure that each path in [CODEOWNERS](../.github/CODEOWNERS) has another eligible reviewer.
-- The [Maintained check](https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained) needs more than 90 days of repository history. Review the [weekly Scorecard results](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/scorecard.yml) once the repository reaches that age.
-- For the [OpenSSF Best Practices self-assessment](https://www.bestpractices.dev/en/projects/new), use `https://github.com/PyRin-c/quantaegis-rustls` as the repository URL. Support answers with the [security policy](../SECURITY.md), [contribution guide](../CONTRIBUTING.md), [test evidence](AUDIT_SCOPE.md) and [release history](../CHANGELOG.md).
+- Review [Scorecard results](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/scorecard.yml) after publishing. Check [Signed-Releases](https://github.com/ossf/scorecard/blob/main/docs/checks.md#signed-releases) against the actual release assets.
+- The [main ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30504463) requires up-to-date checks, dismisses stale approvals and has no bypass. Before requiring code owner and last-push approval, ensure that every path in [CODEOWNERS](../.github/CODEOWNERS) has a second eligible reviewer.
+- Revisit [Maintained](https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained) after 90 days of repository history. The [OpenSSF Best Practices assessment](https://www.bestpractices.dev/en/projects/new) needs maintainer responses backed by the [security policy](../SECURITY.md), [contribution guide](../CONTRIBUTING.md), [test evidence](AUDIT_SCOPE.md) and [release history](../CHANGELOG.md).
 
 ## 3. Stage 3 (`pre-audit`) → Stage 4 (`audited`) Exit Criteria
 
 - [ ] GitHub Actions CI green on Linux, Windows, and macOS (including MSRV `1.88.0`, `cargo-deny`, and `fuzz-check`).
 - [ ] Timed Linux `cargo +nightly fuzz` campaigns run cleanly across `kx_shares`, `rfc9881_pkcs8`, `mldsa_verify`, and `quic_hp_and_aead` with zero crashes or OOMs.
 - [ ] Constant-time regression suite (`dudect` / `ctgrind` on Linux) executed and archived with audit artifacts.
-- [ ] Public API frozen (`v0.1.0-rc.1` / `v1.0.0-rc.1`) and handed off to independent cryptographic auditors with `docs/AUDIT_SCOPE.md`.
+- [ ] Public API frozen (`v1.0.0-rc.1`) and handed off to independent cryptographic auditors with `docs/AUDIT_SCOPE.md`.
 - [ ] All Critical and High third-party audit findings resolved and re-verified; audit report linked from `SECURITY.md`.
 - [ ] Bump version to `1.0.0`, tag `v1.0.0`, generate CycloneDX/SPDX SBOM, and publish via `.github/workflows/release.yml` (crates.io OIDC Trusted Publishing).

@@ -17,8 +17,10 @@ def check(dependencies, markdown):
     crate = PACKAGE["name"]
     requirement = tomllib.loads(dependencies)["dependencies"][crate]
     version = requirement if isinstance(requirement, str) else requirement["version"]
-    if version != "=" + PACKAGE["version"]:
-        raise SystemExit("README must pin the local release candidate")
+    if version != PACKAGE["version"]:
+        raise SystemExit("README must specify the current release")
+    # Force this checkout even if a newer compatible patch is published.
+    dependencies = dependencies.replace(f'"{version}"', f'"={version}"', 1)
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
         project = Path(temp)
