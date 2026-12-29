@@ -1,17 +1,27 @@
-# Release & Stage 3 → Stage 4 Readiness Checklist
+# Release checklist
 
-## 1. Local Pre-Push Verification (Completed)
+## 1. Local checks for 0.1.0-rc.1
 
-- [x] `#![forbid(unsafe_code)]`, `unwrap_used` / `expect_used` / `panic` denied across root crate.
-- [x] `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings`, `RUSTDOCFLAGS=-D warnings cargo doc --all-features --locked --no-deps`.
-- [x] Root test suite (unit + RFC 10024 KX + TLS 1.3 + ML-DSA/mTLS + QUIC RFC 9001/9369 + RSA WebPKI verify + deterministic fuzz smoke) passing 100% under `--locked`.
-- [x] Runnable example `cargo run --example pqc_tls_demo --locked` verified end to end.
-- [x] Pure-Rust supply-chain gate clean across all targets (`cargo tree --locked --all-features --target all -e features`): 0 forbidden crates (`openssl*`, `ring`, `aws-lc-*`, `quantaegis-{hybrid,sdk}`, `sha1`, `num-bigint-dig`), 0 `hazmat`/`sha1` features on `quantaegis-*` or `rsa`, 0 duplicate crate versions in the resolved dependency graph (`cargo tree --locked --target all -d`).
-- [x] Isolated `interop/` suite passing against `rustls (aws_lc_rs)`, Go 1.25+, OpenSSL 3.5+/4.x, and real UDP `quinn`.
-- [x] Isolated `benches/` Criterion comparison verified (`--bench tls_and_quic --locked -- --quick`).
-- [x] Isolated `fuzz/` workspace locked (`fuzz/Cargo.lock`) and formatted.
-- [x] Internal adversarial security reviews completed with 0 Critical / 0 High open findings.
-- [x] `docs/AUDIT_SCOPE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `README.md` truthfully state pre-`1.0.0` / audit-not-completed / non-FIPS status.
+Use [CONTRIBUTING.md](../CONTRIBUTING.md) for the root verification commands and
+[API compatibility policy](../CONTRIBUTING.md#api-compatibility). The RC is a
+pre-audit evaluation release. Stage 4 has separate criteria below.
+
+- [x] Match the manifest, all four lockfiles, README pins, crate docs, CHANGELOG, SECURITY and audit scope to the candidate. Keep the unpublished harness packages independently versioned.
+- [x] Check formatting, Clippy, default and all-feature tests, doctests, rustdoc and the loopback demo. Test `rsa-signing` and `tls12` separately.
+- [x] Run the downstream README examples with Rust 1.88.0 and Python 3.11+ using `python3 scripts/check_readme.py`.
+- [x] Compare default, individual and combined features with `0.1.0-alpha.3`. Check behavior manually if defaults or negotiation order change.
+- [x] Check the all-target feature tree for forbidden crates, `quantaegis-*/hazmat`, `rsa/hazmat` and SHA-1. The separate `polyval/hazmat` feature is documented in [SECURITY.md](../SECURITY.md).
+- [x] Review the [performance results](PERFORMANCE.md) and the [audit scope](AUDIT_SCOPE.md). Preserve the external audit and FIPS disclaimers.
+- [x] Inspect the local package and dry-run publication. Verify that the comparison, fuzz and release tools are excluded.
+- [ ] Rerun `cargo package --list --locked` and `cargo publish --dry-run --locked` on the clean release commit.
+
+### Release assets
+
+Run `python3 scripts/release_assets.py` from the repository root. Review both files
+under `target/release-assets/` or download the `release-assets` artifact from CI.
+
+- `notes.md` contains the first versioned entry of [CHANGELOG.md](../CHANGELOG.md). Check upgrade instructions and known limitations.
+- `quantaegis-rustls-0.1.0-rc.1.cdx.json` is a CycloneDX 1.6 inventory. It covers the normal and build dependencies resolved for all features and targets, including registry package checksums from `Cargo.lock`. Dev dependencies, inactive optional packages and isolated workspaces are excluded. Downstream applications resolve their own dependency graph.
 
 ## 2. GitHub Checks Before Release
 
@@ -19,6 +29,14 @@
 - [ ] Confirm that [CodeQL](../.github/workflows/codeql.yml) reports results for Rust, GitHub Actions and the Go interop peer. Review new [code scanning alerts](https://github.com/PyRin-c/quantaegis-rustls/security/code-scanning).
 - [ ] Run the [scheduled security workflow](../.github/workflows/security.yml) manually and check the libFuzzer and cargo-deny results.
 - [ ] Verify that the [private vulnerability reporting link](../SECURITY.md#reporting-a-vulnerability) works.
+- [ ] Run the [release workflow](../.github/workflows/release.yml) via manual dispatch. It checks packaging without publishing. Only a matching tag push publishes to crates.io and creates the GitHub Release with notes and SBOM.
+- [ ] After release approval, tag the verified commit as `v0.1.0-rc.1`. Confirm the GitHub prerelease, attached SBOM, crates.io version and docs.rs feature coverage. Update the compatibility baseline for the next release.
+
+### Promotion to 0.1.0
+
+Review RC feedback and outstanding issues, rerun the release checks against the final
+commit and compare the public API with the published RC. Update the version and notes
+for `0.1.0` while retaining the pre-audit status. Publish the final tag only after review.
 
 ### OpenSSF Scorecard follow-up
 
