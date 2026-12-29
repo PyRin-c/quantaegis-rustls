@@ -12,7 +12,7 @@ Thank you for your interest in contributing to `quantaegis-rustls`.
 
 ## API compatibility
 
-The RC freezes the public API for the proposed `0.1.0` release. This includes the crate-root
+The `0.1.0` public API is the compatibility baseline for `0.1.x`. This includes the crate-root
 re-exports, public items in the low-level modules, the `rsa-signing` and `tls12` APIs, and
 the default feature set. During `0.1.x`, preserve these paths and signatures, Rust 1.88
 support, default policy semantics and existing opt-in requirements. Additions must remain
@@ -25,10 +25,10 @@ Review behavioral changes separately, including policy defaults and negotiation 
 
 ```sh
 cargo install cargo-semver-checks --version 0.52.0 --locked
-cargo semver-checks --baseline-version 0.1.0-alpha.3 --release-type minor --default-features
-cargo semver-checks --baseline-version 0.1.0-alpha.3 --release-type minor --default-features --features rsa-signing
-cargo semver-checks --baseline-version 0.1.0-alpha.3 --release-type minor --default-features --features tls12
-cargo semver-checks --baseline-version 0.1.0-alpha.3 --release-type minor --all-features
+cargo semver-checks --baseline-version 0.1.0-rc.1 --release-type minor --default-features
+cargo semver-checks --baseline-version 0.1.0-rc.1 --release-type minor --default-features --features rsa-signing
+cargo semver-checks --baseline-version 0.1.0-rc.1 --release-type minor --default-features --features tls12
+cargo semver-checks --baseline-version 0.1.0-rc.1 --release-type minor --all-features
 ```
 
 On Windows, if the linker reaches its path limit, set `CARGO_TARGET_DIR` to a short

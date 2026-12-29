@@ -2,9 +2,37 @@
 
 All notable changes to `quantaegis-rustls` are documented in this file.
 
-> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0-rc.1`). An independent
+> **Maturity Notice**: `quantaegis-rustls` is pre-`1.0.0` (`0.1.0`). An independent
 > third-party cryptographic audit has **not** yet been completed, and no FIPS 140-3 CMVP
 > certification is claimed.
+
+## [0.1.0]
+
+This is the first non-prerelease of `quantaegis-rustls`. The provider implementation, public
+API, default features and Rust 1.88 minimum are unchanged from `0.1.0-rc.1`.
+
+### Upgrading from the RC
+
+Replace the exact prerelease pin with `quantaegis-rustls = "0.1.0"` and refresh the
+application lockfile. This accepts compatible `0.1.x` updates. Keep the existing `rustls`
+0.23 dependency with default features disabled and `std` enabled. No code changes are required.
+
+The default `Compatible` policy permits classical negotiation. Choose `HybridRequired`
+to require hybrid key exchange. `PqcStrict` requires post-quantum authentication as well
+as post-quantum or hybrid key exchange. RSA signing and TLS 1.2 still require explicit opt-in.
+
+### Verification and releases
+
+- Run the four existing fuzz targets daily and replay saved inputs before each run.
+- Compare six Criterion measurements against the RC in both execution orders on one runner.
+- Exercise mutually authenticated HTTPS with Go across two requests on one connection and multiple QUIC streams over IPv4 and IPv6 with quinn.
+- Check the packaged crate against the crates.io checksum and verify the signed provenance of the crate and CycloneDX inventory before attaching them to the GitHub Release. See [verification instructions](https://github.com/PyRin-c/quantaegis-rustls/blob/v0.1.0/SECURITY.md#verifying-release-artifacts).
+
+### Limitations
+
+The project remains at Stage 3 (pre-audit). No independent cryptographic audit has been
+completed and no FIPS 140-3 validation is claimed. Review the [audit scope](https://github.com/PyRin-c/quantaegis-rustls/blob/v0.1.0/docs/AUDIT_SCOPE.md)
+before deployment.
 
 ## [0.1.0-rc.1] - Release candidate
 

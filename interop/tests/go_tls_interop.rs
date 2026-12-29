@@ -1,5 +1,5 @@
 //! Strict bidirectional TLS 1.3 interoperability tests between `quantaegis-rustls`
-//! and Go stdlib (`crypto/tls`, Go 1.24+) over localhost TCP.
+//! and Go stdlib (`crypto/tls`, Go 1.25+) over localhost TCP.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -8,8 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::Duration;
 
-use quantaegis_rustls::{TlsPolicy, client_config_with_roots, server_config_with_single_cert};
+use quantaegis_rustls::{
+    TlsPolicy, client_config_with_roots, client_config_with_roots_and_client_auth,
+    server_config_with_single_cert,
+};
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ECDSA_P256_SHA256,
     PKCS_ED25519, SignatureAlgorithm,
@@ -39,7 +43,7 @@ fn build_go_peer() -> &'static Path {
                 .arg(".")
                 .current_dir(&go_dir)
                 .status()
-                .expect("failed to invoke `go build` (Go 1.24+ required)");
+                .expect("failed to invoke `go build` (Go 1.25+ required)");
             assert!(status.success(), "`go build` failed with status {status}");
             out_bin
         })
@@ -237,6 +241,87 @@ fn go_stdlib_bidirectional_x25519mlkem768_interop() {
             "{label}: unexpected Go client output: {out_str}"
         );
     }
+}
+
+#[test]
+fn go_https_mtls_keep_alive_with_multirecord_body() {
+    let server = write_test_pki("https_server", &PKCS_ECDSA_P256_SHA256);
+    let client = write_test_pki("https_client", &PKCS_ED25519);
+    let mut config = client_config_with_roots_and_client_auth(
+        &TlsPolicy::hybrid_required(),
+        server.roots.clone(),
+        client.chain.clone(),
+        client.key.clone_key(),
+    )
+    .expect("mTLS client");
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let mut child = Command::new(build_go_peer())
+        .args(["-mode", "server", "-cert"])
+        .arg(&server.cert_pem_path)
+        .arg("-key")
+        .arg(&server.key_pem_path)
+        .arg("-https-client-ca")
+        .arg(&client.ca_pem_path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start Go HTTPS peer");
+    let mut output = BufReader::new(child.stdout.take().expect("Go stdout"));
+    let mut ready = String::new();
+    output.read_line(&mut ready).expect("Go address");
+    let addr: std::net::SocketAddr = ready
+        .trim()
+        .strip_prefix("READY ")
+        .expect("READY")
+        .parse()
+        .expect("address");
+    let timeout = Duration::from_secs(15);
+    let tcp = TcpStream::connect_timeout(&addr, timeout).expect("connect");
+    tcp.set_read_timeout(Some(timeout)).expect("read timeout");
+    tcp.set_write_timeout(Some(timeout)).expect("write timeout");
+    let conn = ClientConnection::new(
+        Arc::new(config),
+        ServerName::try_from("localhost").expect("SNI"),
+    )
+    .expect("client");
+    let mut tls = BufReader::new(StreamOwned::new(conn, tcp));
+    for size in [13, 65_537] {
+        let body: Vec<_> = (0..=255u8).cycle().take(size).collect();
+        let writer = tls.get_mut();
+        write!(
+            writer,
+            "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: {size}\r\n\r\n"
+        )
+        .expect("request");
+        writer.write_all(&body).expect("body");
+        writer.flush().expect("flush");
+        let mut line = String::new();
+        tls.read_line(&mut line).expect("response");
+        assert_eq!(line, "HTTP/1.1 200 OK\r\n");
+        let mut length = None;
+        loop {
+            line.clear();
+            assert_ne!(tls.read_line(&mut line).expect("headers"), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(len) = line.strip_prefix("Content-Length: ") {
+                length = len.trim().parse::<usize>().ok();
+            }
+        }
+        assert_eq!(length, Some(size));
+        let mut reply = vec![0; size];
+        tls.read_exact(&mut reply).expect("response body");
+        assert!(reply == body);
+    }
+    let conn = &tls.get_ref().conn;
+    assert_eq!(conn.protocol_version(), Some(ProtocolVersion::TLSv1_3));
+    assert_eq!(conn.alpn_protocol(), Some(b"http/1.1".as_slice()));
+    assert_eq!(
+        conn.negotiated_key_exchange_group()
+            .map(SupportedKxGroup::name),
+        Some(NamedGroup::X25519MLKEM768)
+    );
+    assert!(child.wait().expect("wait for Go").success());
 }
 
 #[test]

@@ -1,10 +1,46 @@
-# Performance of 0.1.0-rc.1
+# Performance
+
+## 0.1.0 compared with 0.1.0-rc.1
+
+CI measures the same six operations from the published RC (commit `cd42aba`)
+and the proposed change on one Linux runner. Each operation uses 40 samples, a
+one-second warm-up and a three-second measurement target per round. The second
+round reverses execution order to help distinguish persistent changes from drift.
+
+The [comparison script](../scripts/compare_benchmarks.py) fails CI if the lower
+bound of the candidate's 95% confidence interval for median time exceeds **115%**
+of the reference upper bound for the same operation in both rounds. Slower median
+times above that threshold with overlapping uncertainty are flagged for review.
+Missing, duplicate or invalid results also fail the check. The CI job summary
+shows both rounds and the `criterion-comparison` artifact retains the measurements
+for 14 days. To review the extracted artifact, run
+`python3 scripts/compare_benchmarks.py forward reverse` from the repository root
+with the paths to those two directories.
+
+On 2026-12-29 we ran both rounds on the Windows host described below and on Ubuntu
+24.04 under WSL2 on the same host with Rust 1.100.1. Each percentage is the change
+in median time from the RC. Positive values are slower.
+
+| Operation | Windows, RC first | Windows, candidate first | Linux, RC first | Linux, candidate first |
+| --- | ---: | ---: | ---: | ---: |
+| X25519MLKEM768 exchange | −0.2% | +0.1% | +3.1% | −1.6% |
+| TLS 1.3 handshake and first write | −2.3% | −11.4% | +1.0% | +2.5% |
+| QUIC AES-256-GCM, 1,200 B | +0.3% | −5.6% | +0.9% | +8.9% |
+| QUIC AES-256-GCM, 16,384 B | −0.3% | −0.1% | +3.1% | +0.1% |
+| QUIC ChaCha20-Poly1305, 1,200 B | +1.4% | +3.5% | +0.3% | −3.0% |
+| QUIC ChaCha20-Poly1305, 16,384 B | +18.2% | +0.3% | −1.3% | −0.2% |
+
+The 16 KiB ChaCha20-Poly1305 result varied between rounds on Windows. Neither round
+met the confidence-bound rule. No operation showed a repeatable regression on either
+system under this rule. The provider code was unchanged between builds.
+
+## Historical measurements for 0.1.0-rc.1
 
 On this machine a full in-memory TLS 1.3 handshake plus a four-byte application write
 took **327 µs**. Both endpoints ran in one process. Network latency, certificate issuance,
 configuration construction and session resumption were outside the measurement.
 
-## Measurements
+### Measurements
 
 | Operation | Criterion estimate | 95% confidence interval |
 | --- | ---: | ---: |
@@ -25,7 +61,7 @@ Throughput counts each payload once per encrypt/decrypt pair. The harness reuses
 and advances the packet number. It excludes key creation, header protection and transport.
 The 16 KiB case measures bulk processing and makes no assumption about network MTU.
 
-## Environment and reproduction
+### Environment and reproduction
 
 Measured on 2026-12-29 with an Intel Core Ultra 9 285K, Windows 11 Pro x64 (build 26300),
 Rust 1.100.1 (`x86_64-pc-windows-msvc`) and Criterion 0.8.2. The isolated
@@ -38,7 +74,7 @@ and a five-second target measurement time. Results vary by build, host and syste
 cargo bench --manifest-path benches/Cargo.toml --bench tls_and_quic --locked -- quantaegis --noplot
 ```
 
-## Memory
+### Memory
 
 Five fresh runs of the TLS benchmark reported a median peak process working set of
 **7.61 MiB** (range 7.59–7.63 MiB). This includes both peers, Criterion, loaded code

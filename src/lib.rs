@@ -1,8 +1,8 @@
 //! Pure-Rust, `QuantAegis`-centered post-quantum cryptographic provider for `rustls` (`0.23.x`).
 //!
-//! > **Maturity: Pre-`1.0.0` (`0.1.0-rc.1`, pre-audit) — external cryptographic audit not yet
+//! > **Maturity: Pre-`1.0.0` (`0.1.0`, pre-audit) — external cryptographic audit not yet
 //! > completed.**
-//! > This release candidate is for evaluation. No FIPS 140-3 validation is claimed.
+//! > No FIPS 140-3 validation is claimed.
 //! > Implements standalone TLS 1.3 & QUIC (RFC 9001 / RFC 9369 / Multipath) with RFC 10024 hybrids
 //! > (`X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024`), pure `MLKEM768` / `MLKEM1024`,
 //! > classical `X25519` / `SECP256R1` / `SECP384R1`, FIPS 204 ML-DSA-44/65/87 authentication

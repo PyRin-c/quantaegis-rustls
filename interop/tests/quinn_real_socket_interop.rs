@@ -1,19 +1,20 @@
 //! Real UDP socket `quinn` QUIC interoperability tests:
 //! 1. Bidirectional `quinn` UDP QUIC between `quantaegis-rustls` (`HybridRequired.for_quic()`)
 //!    and reference `rustls 0.23.49` (`aws_lc_rs`) with `X25519MLKEM768` + `TLS_AES_256_GCM_SHA384`
-//!    + ALPN `h3` over real loopback UDP sockets (`127.0.0.1:0`).
+//!    + ALPN `h3` over real loopback UDP sockets (IPv4 and IPv6 loopback).
 //! 2. Full Post-Quantum `quinn` UDP QUIC under `PqcStrict.for_quic()` (ML-DSA-65 cert +
 //!    `X25519MLKEM768` + `TLS_AES_256_GCM_SHA384`) proving multi-packet PQC QUIC handshakes
 //!    and bidirectional streams work end to end over real UDP datagrams.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use quantaegis_ml_dsa::MlDsa65;
 use quantaegis_rustls::{
     OsSecureRandom, TlsPolicy, quic_client_config_with_roots, quic_server_config_with_single_cert,
 };
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::crypto::rustls::{HandshakeData, QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig as QuinnClientConfig, Endpoint, ServerConfig as QuinnServerConfig};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, PKCS_ED25519};
 use rustls::crypto::aws_lc_rs;
@@ -203,13 +204,33 @@ fn make_mldsa65_pki() -> (
     )
 }
 
-async fn run_quinn_echo_exchange(client_tls: ClientConfig, server_tls: ServerConfig) {
+fn check_handshake(conn: &quinn::Connection, expected_sni: Option<&str>) {
+    let data = conn
+        .handshake_data()
+        .expect("handshake metadata")
+        .downcast::<HandshakeData>()
+        .expect("rustls handshake data");
+    assert_eq!(data.protocol.as_deref(), Some(b"h3".as_slice()));
+    assert_eq!(data.server_name.as_deref(), expected_sni);
+}
+
+async fn run_quinn_echo_exchange(client_tls: ClientConfig, server_tls: ServerConfig, ip: IpAddr) {
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        exchange(client_tls, server_tls, ip),
+    )
+    .await
+    .expect("QUIC exchange timed out");
+}
+
+async fn exchange(client_tls: ClientConfig, server_tls: ServerConfig, ip: IpAddr) {
+    const SIZES: [usize; 3] = [1, 1200, 32_768];
     let quic_server_cfg =
         QuicServerConfig::try_from(server_tls).expect("QuicServerConfig from rustls ServerConfig");
     let quic_client_cfg =
         QuicClientConfig::try_from(client_tls).expect("QuicClientConfig from rustls ClientConfig");
 
-    let loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    let loopback = SocketAddr::new(ip, 0);
     let server_endpoint = Endpoint::server(
         QuinnServerConfig::with_crypto(Arc::new(quic_server_cfg)),
         loopback,
@@ -217,19 +238,29 @@ async fn run_quinn_echo_exchange(client_tls: ClientConfig, server_tls: ServerCon
     .expect("bind quinn server");
     let server_addr = server_endpoint.local_addr().expect("server local_addr");
 
-    let mut client_endpoint = Endpoint::client(loopback).expect("bind quinn client");
+    // Endpoint::client requests dual stack, which cannot bind ::1 on Windows.
+    let mut client_endpoint = Endpoint::new(
+        quinn::EndpointConfig::default(),
+        None,
+        std::net::UdpSocket::bind(loopback).expect("bind loopback client"),
+        Arc::new(quinn::TokioRuntime),
+    )
+    .expect("quinn client");
     client_endpoint.set_default_client_config(QuinnClientConfig::new(Arc::new(quic_client_cfg)));
 
     let server_task = tokio::spawn(async move {
         let incoming = server_endpoint.accept().await.expect("incoming conn");
         let conn = incoming.await.expect("server handshake");
-        let (mut send, mut recv) = conn.accept_bi().await.expect("accept_bi");
-        let req = recv
-            .read_to_end(64 * 1024)
-            .await
-            .expect("server read_to_end");
-        send.write_all(&req).await.expect("server write_all");
-        send.finish().expect("server finish");
+        check_handshake(&conn, Some("localhost"));
+        for _ in SIZES {
+            let (mut send, mut recv) = conn.accept_bi().await.expect("accept_bi");
+            let req = recv
+                .read_to_end(64 * 1024)
+                .await
+                .expect("server read_to_end");
+            send.write_all(&req).await.expect("server write_all");
+            send.finish().expect("server finish");
+        }
         conn.closed().await;
     });
 
@@ -239,17 +270,23 @@ async fn run_quinn_echo_exchange(client_tls: ClientConfig, server_tls: ServerCon
         .await
         .expect("client handshake");
 
-    let payload: Vec<u8> = (0..32_768usize)
-        .map(|i| (i.wrapping_mul(31) & 0xFF) as u8)
-        .collect();
-    let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
-    send.write_all(&payload).await.expect("client write_all");
-    send.finish().expect("client finish");
-    let resp = recv
-        .read_to_end(64 * 1024)
-        .await
-        .expect("client read_to_end");
-    assert_eq!(resp, payload);
+    check_handshake(&conn, None);
+    let mut replies = Vec::new();
+    for size in SIZES {
+        let payload: Vec<_> = (0..=255u8).cycle().take(size).collect();
+        let (mut send, recv) = conn.open_bi().await.expect("open_bi");
+        send.write_all(&payload).await.expect("client write_all");
+        send.finish().expect("client finish");
+        replies.push((recv, payload));
+    }
+    // Read in reverse order so stream association is checked independently of arrival order.
+    for (mut recv, payload) in replies.into_iter().rev() {
+        let resp = recv
+            .read_to_end(64 * 1024)
+            .await
+            .expect("client read_to_end");
+        assert!(resp == payload);
+    }
 
     conn.close(0u32.into(), b"done");
     client_endpoint.wait_idle().await;
@@ -258,6 +295,15 @@ async fn run_quinn_echo_exchange(client_tls: ClientConfig, server_tls: ServerCon
 
 #[tokio::test(flavor = "current_thread")]
 async fn quinn_real_udp_bidirectional_interop_with_aws_lc_rs() {
+    bidirectional_exchange(Ipv4Addr::LOCALHOST.into()).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn quinn_ipv6_bidirectional_interop_with_aws_lc_rs() {
+    bidirectional_exchange(Ipv6Addr::LOCALHOST.into()).await;
+}
+
+async fn bidirectional_exchange(ip: IpAddr) {
     let (roots, chain, key) = make_ed25519_pki();
     let aws_provider = Arc::new(aws_lc_rs::default_provider());
     let qa_policy = TlsPolicy::hybrid_required().for_quic();
@@ -273,7 +319,7 @@ async fn quinn_real_udp_bidirectional_interop_with_aws_lc_rs() {
         .with_single_cert(chain.clone(), key.clone_key())
         .expect("aws server");
     aws_server.alpn_protocols = vec![b"h3".to_vec()];
-    run_quinn_echo_exchange(qa_client, aws_server).await;
+    run_quinn_echo_exchange(qa_client, aws_server, ip).await;
 
     // Direction 2: aws_lc_rs quinn client -> quantaegis-rustls quinn server over UDP
     let mut aws_client = ClientConfig::builder_with_provider(aws_provider)
@@ -285,7 +331,7 @@ async fn quinn_real_udp_bidirectional_interop_with_aws_lc_rs() {
     let mut qa_server =
         quic_server_config_with_single_cert(&qa_policy, chain, key).expect("qa quic server");
     qa_server.alpn_protocols = vec![b"h3".to_vec()];
-    run_quinn_echo_exchange(aws_client, qa_server).await;
+    run_quinn_echo_exchange(aws_client, qa_server, ip).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -299,5 +345,5 @@ async fn quinn_real_udp_pqc_strict_mldsa65_handshake_and_streams() {
         quic_server_config_with_single_cert(&pqc_policy, chain, key).expect("pqc server");
     server_cfg.alpn_protocols = vec![b"h3".to_vec()];
 
-    run_quinn_echo_exchange(client_cfg, server_cfg).await;
+    run_quinn_echo_exchange(client_cfg, server_cfg, Ipv4Addr::LOCALHOST.into()).await;
 }
