@@ -37,13 +37,20 @@ writable path before running `cargo semver-checks`.
 ## Pull Requests and Review
 
 Use a pull request for changes to `main`, including maintainer and dependency updates.
-Keep the branch up to date and check the [CI](.github/workflows/ci.yml) and
-[CodeQL](.github/workflows/codeql.yml) results before merging.
+Include automated tests for new functionality and a regression test for each bug fix
+where practical. Describe any gaps in the PR.
+
+Keep the branch up to date. Alongside [CI](.github/workflows/ci.yml), the
+[CodeQL ruleset](.github/rulesets/require-codeql.json) requires all three
+[analysis jobs](.github/workflows/codeql.yml) for Rust, GitHub Actions and Go.
+GitHub also checks the results. New errors and security alerts of medium severity
+or higher in the PR diff block merging.
 
 Ask another maintainer to review the latest diff when one is available.
-For external contributions and Dependabot updates, review the changes and record
-approval on GitHub before merging. Request a fresh review if the diff changes.
-Automated checks alone do not count as independent review.
+For external contributions and Dependabot updates, review the latest diff and use
+**Review changes → Approve** on GitHub before merging. Request a fresh review if
+the diff changes. If no independent reviewer is available for a sole maintainer's
+own PR, record that in the PR. Automated checks alone do not count as approval.
 
 ## Verification Before Opening a Pull Request
 
