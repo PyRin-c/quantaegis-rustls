@@ -260,6 +260,7 @@ saved inputs in the [daily security workflow](.github/workflows/security.yml).
 
 ## Documentation & Security
 
+- [Report a non-security bug or request a feature](https://github.com/PyRin-c/quantaegis-rustls/issues/new/choose). [Report suspected vulnerabilities privately](SECURITY.md#reporting-a-vulnerability).
 - [Verify release artifacts](SECURITY.md#verifying-release-artifacts) with the GitHub CLI
 - [SECURITY.md](SECURITY.md) — Maturity status, security invariants, and private vulnerability reporting
 - [docs/AUDIT_SCOPE.md](docs/AUDIT_SCOPE.md) — External audit scope, RFC traceability matrix, and zeroization inventory

@@ -38,8 +38,17 @@ Applications resolve their own dependencies.
 ### OpenSSF Scorecard follow-up
 
 - Review [Scorecard results](https://github.com/PyRin-c/quantaegis-rustls/actions/workflows/scorecard.yml) after publishing. Check [Signed-Releases](https://github.com/ossf/scorecard/blob/main/docs/checks.md#signed-releases) against the actual release assets.
-- The [main ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30504463) requires up-to-date checks, dismisses stale approvals and has no bypass. Before requiring code owner and last-push approval, ensure that every path in [CODEOWNERS](../.github/CODEOWNERS) has a second eligible reviewer.
-- Revisit [Maintained](https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained) after 90 days of repository history. The [OpenSSF Best Practices assessment](https://www.bestpractices.dev/en/projects/new) needs maintainer responses backed by the [security policy](../SECURITY.md), [contribution guide](../CONTRIBUTING.md), [test evidence](AUDIT_SCOPE.md) and [release history](../CHANGELOG.md).
+- Run `gh ruleset check main` and compare the [live CodeQL ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30773691)
+  with [its JSON definition](../.github/rulesets/require-codeql.json). Update GitHub settings separately when
+  changing the file. Keep all three job names in sync. The [SAST check](https://github.com/ossf/scorecard/blob/main/docs/checks.md#sast)
+  samples recent merged PRs, which can include PRs that predate [CodeQL adoption](https://github.com/PyRin-c/quantaegis-rustls/pull/4).
+- Follow the [review process](../CONTRIBUTING.md#pull-requests-and-review). The [main ruleset](https://github.com/PyRin-c/quantaegis-rustls/rules/30504463)
+  requires up-to-date checks, dismisses stale approvals and has no bypass. Once a second maintainer with
+  write access covers every path in [CODEOWNERS](../.github/CODEOWNERS), require one approval, code owner
+  review and approval of the latest push. Verify that each maintainer can review the other's PRs.
+- Revisit [Maintained](https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained) on the first
+  weekly run after the repository reaches 90 days on 2027-03-25 at 15:39 UTC.
+- Use the [OpenSSF Best Practices evidence](../.github/OPENSSF_BEST_PRACTICES.md) to prepare the maintainer's assessment.
 
 ## 3. Stage 3 (`pre-audit`) → Stage 4 (`audited`) Exit Criteria
 

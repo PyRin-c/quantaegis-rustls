@@ -26,6 +26,8 @@
 
 ## Verification
 
+<!-- Link the tests for new behavior or bug fixes and explain any coverage gaps. -->
+
 ```text
 # Example:
 # cargo fmt --all -- --check
@@ -41,3 +43,11 @@
 - [ ] `cargo fmt`, `cargo clippy -D warnings`, `cargo test`, and `cargo doc` pass locally
 - [ ] If dependencies changed: `cargo deny check --locked` passes and `cargo tree` confirms no forbidden crates/features
 - [ ] [CHANGELOG.md](CHANGELOG.md) updated (or N/A for internal-only changes)
+
+## Before merging
+
+- [ ] CI and all three CodeQL analyses passed on the latest revision.
+- [ ] A maintainer other than the author approved the latest diff on GitHub.
+
+<!-- For a sole maintainer's own PR without independent review, leave the approval
+box unchecked and note that no reviewer was available. -->
